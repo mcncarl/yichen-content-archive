@@ -220,6 +220,25 @@ test("X: as long as the page shows that it is loading, the list has not ended", 
   assert.match(never.message, /加载不出.*不完整/);
 });
 
+test("Signs the page keeps at hand but does not show mean nothing", async () => {
+  const url = `https://www.xiaohongshu.com/user/profile/${"a".repeat(24)}?tab=fav&subTab=note`;
+  // The real page of Xiaohongshu: its spinner stays below the last row, made invisible.
+  const signs = ['<div style="visibility:hidden;height:40px"><span>加载中</span></div>',
+    '<div style="opacity:0;height:40px"><div><p>加载失败，点击重试</p></div></div>',
+    '<div style="visibility:hidden"><div id="captcha_box" style="position:fixed;top:50px;width:380px;height:380px">verify</div></div>'];
+  await Promise.all(signs.map(async (sign) => {
+    const got = await visit(url, xiaohongshu.replace("</div><script>", `</div>${sign}<script>`), {download: false});
+    assert.deepEqual([sign, got.status, got.count], [sign, "done", 57]);
+  }));
+  // The end of a list is written down from the start, and shown at the end.
+  const early = douyin.replace('<div id="end"></div>', '<div id="end" style="visibility:hidden">暂时没有更多了</div>')
+    .replace('.textContent = "暂时没有更多了"', '.style.visibility = "visible"')
+    .replace("}, 90);", "}, 500);");
+  assert.ok(early.includes("}, 500)") && early.includes("style.visibility"));
+  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", early, {download: false});
+  assert.deepEqual([got.status, got.count], ["done", 146]);
+});
+
 test("X: in a tab nobody sees nothing loads. The run waits for the user to come back", async () => {
   let words = "";
   const got = await visit("https://x.com/i/history", x, {download: false}, async (page) => {

@@ -22,13 +22,13 @@
 
 2. 把 `SKILL_DIR/scripts/favorites.js` 的完整内容放到这个页面里运行。它马上返回，之后自己往下滚。有的工具只收函数，就把整段包进 `() => { … }`。
 3. 让这个标签页留在最前面，每隔 10 到 20 秒看一次 `window.__contentArchive.status` 和 `window.__contentArchive.count`。
-   `message` 里写“标签页在后台”就是停住了，切回去才会继续。页面自己显示加载出错时，它会歇几秒再点页面上的“重试”。
+   `message` 里写“标签页在后台”就是被别的标签页盖住、停住了，切回去才会继续。所以几个平台要一个一个来。页面自己显示加载出错时，它会歇几秒再点页面上的“重试”。
 4. 滚到底以后它还会再等半分钟左右，确认没有新的才算完。`status` 变成 `done` 就是滚到底了。同时看一眼 `message`，里面有总数和要提醒用户的话。浏览器会下载一个文件，例如 `抖音收藏-2026-12-23.txt`。工具拦了下载时，分段读 `window.__contentArchive.text()`，自己写成文件。
 5. 告诉用户条数。`expected` 是页面上写的总数，只有小红书会写，而且把看不到的笔记也算在内，实测写 49 条，能打开的只有 34 条。对不上时把两个数字都说出来。
 
 `status` 是 `error` 时看 `message`，通常是没有停在收藏页。`stopped` 表示清单不完整或者可能不完整，`message` 里写着原因：点了停止、页面被切走、要求验证、连着五分钟加载不出来、到了时间上限，抖音没有写“没有更多”，或者电脑太卡、页面显示不出来。刷新页面再运行一次就行，会从头滚。
 
-实测抖音 166 条约两分钟，X 385 条约八分钟。默认最多滚 60 分钟，X 书签超过两三千条时先在页面里运行 `window.__contentArchiveOptions = {minutes: 180}`，再运行脚本。
+实测抖音 166 条约半分钟，X 385 条约七分钟。默认最多滚 60 分钟，X 书签超过两三千条时先在页面里运行 `window.__contentArchiveOptions = {minutes: 180}`，再运行脚本。
 
 页面中途跳出登录、滑块或“安全限制”时，停下来请用户自己处理，处理完再从第 1 步重来。不要替用户过验证，也不要换账号再试。
 
@@ -40,8 +40,8 @@
 
 不用任何工具，用户自己两分钟做完：
 
-1. 用电脑浏览器打开上面的收藏页。
-2. 按 F12（Mac 按 ⌥⌘J），切到 Console。Chrome 第一次粘贴前要先输入 `allow pasting` 再回车。
+1. 在电脑上用 Chrome 或 Edge 打开上面的收藏页，确认已经登录。
+2. 按 F12（Mac 按 ⌥⌘J），切到 Console。第一次粘贴前要先输入 `allow pasting` 再回车。
 3. 复制 `favorites.js` 的完整内容，粘贴，回车。Mac 在终端里运行 `pbcopy < "SKILL_DIR/scripts/favorites.js"` 就能复制，Windows 在 PowerShell 里用 `Get-Content -Raw -Encoding UTF8 "SKILL_DIR/scripts/favorites.js" | Set-Clipboard`。把 `SKILL_DIR` 换成真实路径再给用户。
 4. 右下角出现“已收集 N 条”。别切走这个标签页，等它自己滚到底。想提前停，点一下它。
 5. 清单会下载到“下载”文件夹。

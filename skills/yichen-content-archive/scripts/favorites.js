@@ -1,4 +1,4 @@
-/* 内容归档：把你自己的收藏整理成一份链接清单。
+/* 收藏导出：把你自己的收藏整理成一份链接清单。
 
    在已经登录、已经打开收藏页的浏览器里运行。它只滚动这个页面、收集作品链接，
    页面自己说加载出错时点一下它的“重试”。不发送任何数据，不读取登录信息，也不改动你的收藏。
@@ -117,7 +117,7 @@
   function fail(message) {
     state.status = "error";
     state.message = message;
-    console.warn("[内容归档] " + message);
+    console.warn("[收藏导出] " + message);
     return message;
   }
   if (!site) return fail("这里不是抖音、小红书或 X 的页面。");
@@ -149,8 +149,14 @@
   const start = location.pathname;
   const away = () => location.pathname !== start || (!options.anyPage && !site.here());
 
+  // Pages keep signs in place that nobody sees at the moment, invisible or transparent.
+  function visible(element) {
+    if (getComputedStyle(element).visibility !== "visible") return false;
+    for (let e = element; e; e = e.parentElement) if (getComputedStyle(e).opacity === "0") return false;
+    return true;
+  }
   // What the page says about its list stands in short lines of their own. A work may talk about errors as well.
-  const own = (e) => shown(e) && !e.closest(`${site.card},a,[data-content-archive]`);
+  const own = (e) => shown(e) && visible(e) && !e.closest(`${site.card},a,[data-content-archive]`);
   const says = (words) => [...document.querySelectorAll("div,span,p,button")]
     .some((e) => !e.children.length && e.textContent.length < 60 && words.test(e.textContent) && own(e));
   const trouble = () => Boolean(site.again?.()) || says(/出错了|加载失败|点击重试|Something went wrong|Try reloading/i);
@@ -160,7 +166,7 @@
     .find((e) => /^(重试|点击重试|重新加载|Retry|Try again)$/i.test(e.textContent.trim()) && own(e));
   // Behind a check for robots nothing loads any more. It is up to the user.
   const wall = () => [...document.querySelectorAll('iframe[src*="captcha" i],iframe[src*="verify" i],[id*="captcha" i],[class*="captcha" i]')]
-    .some((e) => e.getBoundingClientRect().width > 150 && e.getBoundingClientRect().height > 100);
+    .some((e) => e.getBoundingClientRect().width > 150 && e.getBoundingClientRect().height > 100 && visible(e));
 
   // A slow next page looks like the end of the list. It is the end after about half a minute without anything new, in which
   // the page neither was loading nor reported an error. Pages that write down their end are believed at once.
@@ -213,7 +219,7 @@
     let why = "", quiet = 0, broken = 0;
     const stop = (reason) => { state.stop(); why = reason; };
     document.body.append(badge);
-    show("内容归档：开始收集");
+    show("收藏导出：开始收集");
     await wait(options.settle);  // right after a click on the tab, the list of the tab before is still on its way out
     let moved = Date.now(), furthest = 0;
     list = scroller(collect());
@@ -235,7 +241,7 @@
       const before = found.size, first = collect();
       const holder = first ? scroller(first) : list;  // the frame of a list only scrolls once the list has outgrown it
       if (holder !== list) [list, furthest] = [holder, 0];
-      show(`内容归档：已收集 ${found.size} 条，点这里停止`);
+      show(`收藏导出：已收集 ${found.size} 条，点这里停止`);
       const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
       // Some lists only load on a new arrival at the end. In between they are left in peace, since scrolling delays drawing.
       if (bottom && quiet % 2) list.scrollTop -= Math.min(300, list.clientHeight / 2);
@@ -252,7 +258,7 @@
         quiet = 0;
       } else if (trouble()) {
         const seconds = Math.min(60, 5 * 2 ** broken++);
-        show(`内容归档：页面加载出错，${seconds} 秒后重试，已收集 ${found.size} 条`);
+        show(`收藏导出：页面加载出错，${seconds} 秒后重试，已收集 ${found.size} 条`);
         await rest(seconds);
         if (state.status === "running" && !away()) retry()?.click();
         await wait(options.settle);
@@ -269,8 +275,8 @@
     const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";
     state.message = found.size ? `${how}，共 ${found.size} 条${all}`
       : why ? why + "还没有收集到作品" : "没有找到作品，请确认已经登录、收藏已经显示出来";
-    show(`内容归档：${state.message}`);
-    console.info("[内容归档] " + state.message);
+    show(`收藏导出：${state.message}`);
+    console.info("[收藏导出] " + state.message);
     if (options.download && found.size) state.download();
   }
   run().catch((error) => fail(`页面结构和预期不一样：${error.message}`));
