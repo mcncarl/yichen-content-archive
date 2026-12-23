@@ -102,6 +102,10 @@ class CommandTests(ArchiveCase):
         self.assertIn("StepFun", out["speech"])
         self.assertEqual((wire.seen, self.library.exists()), ([], False))
 
+    def test_a_preview_names_notes_that_cannot_be_opened(self):
+        out = self.save("https://www.xiaohongshu.com/explore/64b8f0a1000000001203e0ab", "--preview")
+        self.assertEqual((out["counts"], out["unsupported"][0]["reason"]), ({"links": 1, "unsupported": 1}, "share_link_needed"))
+
     def test_a_preview_knows_what_is_stored(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
         self.save(DOUYIN)

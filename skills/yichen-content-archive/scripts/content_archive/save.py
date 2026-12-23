@@ -8,18 +8,20 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import companions, media
 from .files import SaveError, digest, document, replace_text, text_digest
 from .library import Library
 from .net import TRANSIENT, Session, recorded, retry
 from .posts import Post, Work, headline
-from .readers import READERS, follow, identify
+from .readers import READERS, follow, identify, ready
 
 # How much a failure counts. A platform that reaches PATIENCE without a success in between is left alone for a while,
 # so running the same command again and again neither annoys it nor turns in circles.
-REFUSALS = {"rate_limited": 2, "blocked_or_verification": 2, "login_required": 1, "network_error": 1, "timeout": 1, "certificate_error": 1}
+REFUSALS = {"rate_limited": 2, "blocked_or_verification": 2, "login_required": 1, "network_error": 1, "timeout": 1,
+            "certificate_error": 1, "http_error": 1, "unexpected_response": 1}
+WALLS = frozenset({"rate_limited", "blocked_or_verification"})
 PATIENCE = 3
 REST = timedelta(minutes=30)
 TRIES = 3  # after this many runs without progress a link or a gap waits for --retry
@@ -234,6 +236,8 @@ class Run:
         self.rows: List[Dict[str, Any]] = []
         self.sessions: Dict[str, Session] = {}
         self.refusals: Dict[str, int] = {}
+        self.walls: List[Tuple[Work, Dict[str, Any], SaveError]] = []
+        self.changed: Set[str] = set()  # platforms whose pages no longer look as expected
         self.last: Dict[str, float] = {}
         self.worked = 0
         self.stopped: Optional[str] = None
@@ -254,6 +258,16 @@ class Run:
                 continue
             seen[work.key] = number
             self._one(work, row)
+        for work, row, exc in self.walls:
+            if self.refusals.get(work.platform):  # nothing worked since
+                self._rest(work.platform)
+            elif work.platform not in self.library.resting:  # others went through, so it is this link
+                row["status"] = "failed"
+                self._remember(work, exc)
+
+    def _rest(self, platform: str) -> None:
+        self.library.resting[platform] = now(REST)
+        self.refusals[platform] = 0
 
     def _one(self, work: Work, row: Dict[str, Any]) -> None:
         library, reader, folder = self.library, READERS[work.platform], self.library.find(work.key)
@@ -265,7 +279,7 @@ class Run:
             return
         if task == "read":
             try:
-                getattr(reader, "check", lambda _: None)(work)
+                ready(work)
             except SaveError as exc:
                 row.update(status="failed", reason=exc.code, message=exc.message)
                 return
@@ -333,14 +347,20 @@ class Run:
     def _refused(self, work: Work, row: Dict[str, Any], exc: SaveError) -> None:
         weight = REFUSALS.get(exc.code, 0)
         self.refusals[work.platform] = self.refusals.get(work.platform, 0) + weight if weight else 0
+        if exc.code in WALLS:
+            self.walls.append((work, row, exc))
+        elif exc.code not in TRANSIENT:
+            self._remember(work, exc)
         if self.refusals[work.platform] >= PATIENCE:
-            self.library.resting[work.platform] = now(REST)
-            self.refusals[work.platform] = 0
-        if weight < 2 and exc.code not in TRANSIENT:
-            source, old = recorded(work.url), self.library.unavailable.get(work.key, {})
-            self.library.unavailable[work.key] = {
-                "platform": work.platform, "source": source, "reason": exc.code, "message": exc.message, "checked_at": now(),
-                "tries": 1 + (old.get("tries", 0) if old.get("source") == source else 0)}
-        row.update(status="remaining" if weight > 1 else "unavailable" if exc.code in FINAL else "failed",
+            self._rest(work.platform)
+            if exc.code == "unexpected_response":
+                self.changed.add(work.platform)
+        row.update(status="remaining" if exc.code in WALLS else "unavailable" if exc.code in FINAL else "failed",
                    reason=exc.code, message=exc.message,
                    **{key: value for key, value in exc.details.items() if key in {"migrated_to", "http_status"} and value})
+
+    def _remember(self, work: Work, exc: SaveError) -> None:
+        source, old = recorded(work.url), self.library.unavailable.get(work.key, {})
+        self.library.unavailable[work.key] = {
+            "platform": work.platform, "source": source, "reason": exc.code, "message": exc.message, "checked_at": now(),
+            "tries": 1 + (old.get("tries", 0) if old.get("source") == source else 0)}

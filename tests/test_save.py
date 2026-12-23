@@ -238,6 +238,29 @@ class RefusalTests(ArchiveCase):
             self.assertEqual(self.save(*works(5), "--limit", "1")["counts"]["saved"], 1)
         self.assertEqual(self.save(*works(5))["counts"], {"links": 5, "existing": 1, "saved": 4})
 
+    def test_one_wall_at_the_end_of_the_list_still_asks_for_a_later_run(self):
+        wire = online(self, {**any_douyin(1), "share/video/7000000000000000002/": page('<script src="https://x/waf-jschallenge/a.js"></script>')})
+        out = self.save(*works(2))
+        self.assertEqual((out["counts"], out["again"]), ({"links": 2, "saved": 1, "remaining": 1}, "later"))
+        wire.seen.clear()
+        self.assertEqual((self.save(*works(2))["again"], wire.seen), ("later", []))
+
+    def test_a_link_that_meets_a_wall_while_others_pass_is_given_up_in_the_end(self):
+        odd = f"https://mp.weixin.qq.com/s/{SHORT_ID[::-1]}"
+        verify = page("<title>环境异常</title><p>完成验证后即可继续访问</p>")
+        fine = [f"https://mp.weixin.qq.com/s/{SHORT_ID}{n}" for n in range(9)]
+        wire = online(self, {SHORT_ID[::-1]: verify, "mp.weixin.qq.com": lambda: page(article_html(with_meta=False, body="<p>" + "字" * 40 + "</p>"))})
+        for number in range(5):
+            out = self.save(odd, fine[number], "--media", "none")
+            self.assertNotIn("again", out)
+        self.assertEqual(sum(SHORT_ID[::-1] in url for url in wire.urls), 3)
+
+    def test_a_changed_page_asks_for_an_update_and_not_for_patience(self):
+        wire = online(self, {"iesdouyin.com": page("<html>changed</html>")})
+        out = self.save(*works(9), code=0)
+        self.assertEqual((out["counts"], len(wire.seen), "again" in out), ({"links": 9, "failed": 3, "remaining": 6}, 3, False))
+        self.assertIn("改版", " ".join(out["next"]))
+
     def test_an_unreachable_platform_does_not_hold_up_the_list(self):
         posts = [f"https://x.com/a/status/10000000{n:02d}" for n in range(9)]
         wire = online(self, {"fxtwitter": ConnectionRefusedError(), **any_douyin(2)})

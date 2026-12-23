@@ -16,7 +16,7 @@ from . import __version__, companions
 from .files import SaveError, replace_json
 from .library import Library, default_root, look
 from .net import recorded
-from .readers import READERS, identify, read_links
+from .readers import READERS, identify, read_links, ready
 from .save import Run, Wish, needed, now, settled
 from .tools import stop_signals
 
@@ -104,11 +104,13 @@ def _preview(args: argparse.Namespace, links: List[str], wish: Wish) -> Dict[str
     for number, link in enumerate(links, 1):
         try:
             work = identify(link)
+            folder = library.find(work.key) if library else None
+            if not folder:
+                ready(work)
         except SaveError as exc:
             tally["unsupported"] += 1
             refused.append({"input": number, "source": recorded(link), "reason": exc.code, "message": exc.message})
             continue
-        folder = library.find(work.key) if library else None
         if work.key in seen:
             tally["repeated"] += 1
             continue
@@ -181,7 +183,9 @@ def _advice(run: Run, counts: Dict[str, int]) -> Tuple[Optional[str], List[str]]
         found.append(f"还有 {waiting} 条没轮到，现在用同样的命令再跑一次，会接着存。")
     for platform, until in sorted(run.library.resting.items()):
         count = sum(row.get("platform") == platform and row["status"] in {"remaining", "failed"} and bool(row.get("reason")) for row in run.rows)
-        if count and until > now():
+        if count and platform in run.changed:
+            found.append(f"{READERS[platform].NAME}的页面可能改版了，还有 {count} 条没存成。先更新这个 Skill 再试，反复重跑没有用。")
+        elif count and until > now():
             again = again or "later"
             moment = datetime.fromisoformat(until.replace("Z", "+00:00")).astimezone()
             found.append(f"{READERS[platform].NAME}这会儿不放行或连不上，还有 {count} 条。{moment:%H:%M} 以后再用同样的命令接着存，在那之前不会去打扰它。")
@@ -214,7 +218,8 @@ def status(args: argparse.Namespace) -> Dict[str, Any]:
             "collections": dict(Counter(name for row in rows for name in row["collections"])),
             "with_video": sum(row["videos"] > 0 for row in rows), "with_transcript": sum(row["transcript"] for row in rows),
             "incomplete": [{"path": row["path"], "missing": row["missing"]} for row in rows if row["missing"]][:SHOWN],
-            "unavailable": len(library.unavailable), "companions": tools}
+            "unavailable": len(library.unavailable), "resting": {name: until for name, until in library.resting.items() if until > now()},
+            "companions": tools}
 
 
 def search(args: argparse.Namespace) -> Dict[str, Any]:

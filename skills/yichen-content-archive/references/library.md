@@ -46,6 +46,8 @@ content-archive/
 | `network_error`、`timeout`、`incomplete_download`、`certificate_error` | 网络问题，再跑一次。总是出现就检查网络、代理和系统时间 |
 | `rate_limited`、`blocked_or_verification` | 平台嫌太快或要验证，自动歇半小时 |
 | `login_required` | 平台要求登录，存不了 |
+| `http_error` | 平台服务器出错，稍后再跑 |
+| `unexpected_response` | 页面和预期不一样。偶尔一条不要紧，同一平台连着出现就是改版了，先更新这个 Skill |
 | `video_too_large` | 超过上限，确定要就加 `--max-video 1000`（单位 MB） |
 | `share_link_needed` | 小红书链接缺少访问参数，重新复制 |
 | `companion_missing`、`missing_dependency` | 转文字的工具没装好，按 `install` 里的命令安装 |

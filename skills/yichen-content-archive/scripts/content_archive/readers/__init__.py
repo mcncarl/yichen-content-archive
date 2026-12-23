@@ -60,6 +60,11 @@ def identify(url: str) -> Work:
     raise SaveError("unsupported", "不在支持的 10 个平台里。")
 
 
+def ready(work: Work) -> None:
+    """Raise SaveError when it is clear without any request that this link cannot be opened."""
+    getattr(READERS[work.platform], "check", lambda _: None)(work)
+
+
 def follow(work: Work, session: Session) -> Work:
     """Resolve a short link step by step until it names a work of the same platform."""
     for _ in range(4):
