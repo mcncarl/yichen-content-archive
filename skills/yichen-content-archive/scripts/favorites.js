@@ -10,11 +10,11 @@
    选项放在 window.__contentArchiveOptions：{download: false, minutes: 20, anyPage: false} */
 (() => {
   "use strict";
-  const options = {download: true, minutes: 20, anyPage: false, pause: 700, settle: 1500, ...window.__contentArchiveOptions};
+  const options = {download: true, minutes: 20, anyPage: false, settle: 1500, ...window.__contentArchiveOptions};
 
   const SITES = {
     douyin: {
-      name: "抖音收藏", host: /(^|\.)douyin\.com$/,
+      name: "抖音收藏", host: /(^|\.)douyin\.com$/, pause: 900,
       page: "https://www.douyin.com/user/self?showTab=favorite_collection",
       here: () => /^\/user\//.test(location.pathname) && /favorite/.test(location.search),
       find: () => document.querySelectorAll('a[href*="/video/"],a[href*="/note/"]'),
@@ -24,7 +24,7 @@
       },
     },
     xiaohongshu: {
-      name: "小红书收藏", host: /(^|\.)(xiaohongshu|rednote)\.com$/,
+      name: "小红书收藏", host: /(^|\.)(xiaohongshu|rednote)\.com$/, pause: 1600,  // quick scrolling brings up a security check
       page: "https://www.xiaohongshu.com/ （点右下角“我”，再点“收藏”）",
       here: () => /^\/user\/profile\//.test(location.pathname) && /tab=fav/.test(location.search),
       find: () => document.querySelectorAll('a[href*="/explore/"],a[href*="/user/profile/"],a[href*="/discovery/item/"]'),
@@ -40,12 +40,12 @@
         .map((e) => /^笔记\s*[・·]\s*(\d+)$/.exec(e.textContent.trim())).find(Boolean)?.[1],
     },
     x: {
-      name: "X 书签", host: /(^|\.)(x|twitter)\.com$/,
+      name: "X 书签", host: /(^|\.)(x|twitter)\.com$/, pause: 900,
       page: "https://x.com/i/bookmarks",
       here: () => /^\/i\/bookmarks/.test(location.pathname),
-      // Only the time stamp of a post links to that post. Quoted posts and photos inside it are left out.
-      find: () => [...document.querySelectorAll("article")].map((a) => [...a.querySelectorAll("time")]
-        .map((t) => t.closest('a[href*="/status/"]')).find(Boolean)).filter(Boolean),
+      // The first link of a post that leads to a post is its own time stamp. Photos and quoted posts come later.
+      find: () => [...document.querySelectorAll("article")].filter((a) => !a.parentElement.closest("article"))
+        .map((a) => [...a.querySelectorAll('a[href*="/status/"]')].find((l) => /\/status\/\d+\/?$/.test(l.pathname))).filter(Boolean),
       read(url) {
         const found = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,20})/.exec(url.pathname);
         return found && {id: found[2], link: `https://x.com/${found[1]}/status/${found[2]}`};
@@ -53,10 +53,10 @@
     },
   };
 
-  // Lists of other tabs stay in the page, either without size or pushed out sideways.
+  // Lists of other tabs stay in the page, either without size or pushed out sideways. Footers link to works of strangers.
   function shown(element) {
     const box = element.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth;
+    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth && !element.closest("footer,header,nav,aside");
   }
 
   function scroller(start) {
@@ -127,15 +127,15 @@
       if (first && !list.contains(first)) list = scroller(first);
       show(`内容归档：已收集 ${found.size} 条，点这里停止`);
       const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
-      list.scrollTop += Math.max(200, list.clientHeight * 0.8);
-      await wait(bottom ? options.settle : options.pause);
+      list.scrollTop += Math.max(200, list.clientHeight * 0.7);
+      await wait(bottom ? options.settle : options.pause || site.pause);
       collect();
       quiet = bottom && found.size === before && list.scrollHeight === height ? quiet + 1 : 0;
       if (Date.now() > end) state.stop();
     }
     if (state.status === "running") state.status = "done";
     const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";
-    state.message = found.size ? `${state.status === "done" ? "已滚到底" : "提前停下"}，共 ${found.size} 条${all}` : "没有找到作品，请确认收藏页已经显示出来";
+    state.message = found.size ? `${state.status === "done" ? "已滚到底" : "提前停下"}，共 ${found.size} 条${all}` : "没有找到作品，请确认已经登录、收藏已经显示出来";
     show(`内容归档：${state.message}`);
     console.info("[内容归档] " + state.message);
     if (options.download && found.size) state.download();

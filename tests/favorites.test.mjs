@@ -17,8 +17,10 @@ before(async () => { if (playwright) browser = await playwright.chromium.launch(
 after(async () => browser?.close());
 
 // A list that grows while it is scrolled, inside its own scroll container, next to a hidden list of another tab.
+// The real page ends with a footer full of links to videos of strangers.
+const footer = '<footer class="user-page-footer"><a href="https://www.douyin.com/video/7000000000000008888?source=Baiduspider">hot</a></footer>';
 const douyin = `<body style="margin:0"><div style="display:none"><a href="/video/7000000000000009999">like</a></div>
-<div class="route-scroll-container" style="height:600px;overflow-y:auto"><ul id="list" style="margin:0"></ul></div><script>
+<div class="route-scroll-container" style="height:600px;overflow-y:auto"><ul id="list" style="margin:0"></ul>${footer}</div><script>
   const list = document.getElementById("list"), box = list.parentElement; let made = 0, busy = false;
   const more = () => { for (let i = 0; i < 18 && made < 146; i++, made++) list.insertAdjacentHTML("beforeend",
     '<li style="display:inline-block;width:30%;height:220px"><a style="display:block;height:200px" href="' +
@@ -40,14 +42,16 @@ const xiaohongshu = `<body style="margin:0;overflow-x:hidden"><div>笔记・57</
   draw(); onscroll = draw;
 </script></body>`;
 
-// Rows come in pages and leave the document again. Photos and quoted posts point elsewhere.
+// Rows come in pages and leave the document again. Photos and quoted posts point elsewhere. Every other row has the
+// newer layout, whose time stamp is a bare link and whose quoted post carries a link of its own.
 const x = `<body style="margin:0"><main id="list" style="position:relative"></main><script>
   const list = document.getElementById("list"); let ready = 20, busy = false;
   const draw = () => { list.style.height = ready * 150 + "px"; list.innerHTML = "";
     for (let i = 0; i < ready; i++) if (i * 150 > scrollY - 600 && i * 150 < scrollY + innerHeight + 600) list.insertAdjacentHTML("beforeend",
       '<article data-testid="tweet" style="position:absolute;width:500px;height:140px;transform:translateY(' + i * 150 + 'px)">' +
-      '<a href="/someone">name</a> <a href="/someone/status/' + (1000 + i) + '"><time>1h</time></a>' +
-      '<a href="/someone/status/' + (1000 + i) + '/photo/1">photo</a><div role="link"><time>2h</time> quoted</div></article>'); };
+      '<a href="/someone">name</a> <a href="/someone/status/' + (1000 + i) + '">' + (i % 2 ? "1h" : "<time>1h</time>") + '</a>' +
+      '<a href="/someone/status/' + (1000 + i) + '/photo/1">photo</a>' + (i % 2 ? '<article><a href="/other/status/77">2h</a> quoted</article>'
+        : '<div role="link"><time>2h</time> quoted</div>') + '</article>'); };
   draw(); onscroll = () => { draw(); if (!busy && ready < 83 && scrollY + innerHeight > ready * 150 - 400) { busy = true;
     setTimeout(() => { ready = Math.min(83, ready + 20); busy = false; draw(); }, 90); } };
 </script></body>`;
@@ -78,7 +82,7 @@ test("Douyin: the whole growing list, videos and picture posts, nothing from oth
   assert.deepEqual([got.status, got.count, new Set(got.links).size], ["done", 146, 146]);
   assert.equal(got.links[0], "https://www.douyin.com/video/7000000000000000000");
   assert.equal(got.links.filter((link) => link.includes("/note/")).length, 5);
-  assert.ok(!got.links.some((link) => link.endsWith("9999")));
+  assert.ok(!got.links.some((link) => /9999$|8888$/.test(link)));
   assert.match(got.file, /^抖音收藏-\d{4}-\d\d-\d\d\.txt$/);
   assert.match(got.saved, /^# collection: 抖音收藏\n# exported: .*146 links, done\nhttps:/);
   assert.equal(got.asked.filter((url) => !url.startsWith("https://www.douyin.com/")).length, 0);
@@ -95,6 +99,12 @@ test("X: one link per bookmark across pages, no photo or quoted post", {skip}, a
   const got = await visit("https://x.com/i/bookmarks", x);
   assert.deepEqual([got.status, got.count], ["done", 83]);
   assert.deepEqual([got.links[0], got.links[82]], ["https://x.com/someone/status/1000", "https://x.com/someone/status/1082"]);
+});
+
+test("A page without the list, as shown before signing in, gives nothing instead of the links in its footer", {skip}, async () => {
+  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", `<body>${footer}</body>`, {download: false});
+  assert.deepEqual([got.status, got.count], ["done", 0]);
+  assert.match(got.message, /登录/);
 });
 
 test("A wrong page is refused, and a run can be ended early without losing what it has", {skip}, async () => {
