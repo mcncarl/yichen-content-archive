@@ -50,6 +50,7 @@ class SpeechTests(SpeechCase):
         online(self, {"iesdouyin.com": douyin(desc="- 奇怪的标题"), **DOUYIN_MEDIA})
         with patch.dict(os.environ, {"MY_SECRET_KEY": "x", "STEPFUN_API_KEY": "x"}):
             row = self.save(DOUYIN, "--transcribe", "whisper")["items"][0]
+        self.assertIn("正在转文字", self.progress.getvalue())
         text, facts = self.item(row)
         self.assertEqual((row["status"], facts["transcript"]["source"], facts["transcript"]["model"]), ("saved", "whisper", "turbo"))
         self.assertTrue(text.endswith("## 文字稿\n\n来源：本地 Whisper\n\n说了一句话\n"))

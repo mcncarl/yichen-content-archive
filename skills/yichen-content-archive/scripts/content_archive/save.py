@@ -260,6 +260,7 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Opt
                 source = place / row["path"] if row.get("path") or fetch is None else fetch(row, Path(spare))
                 if media.mute(source):
                     continue
+                print("    正在转文字" + (f"，第 {row['index']} 个视频" if len(facts["videos"]) > 1 else ""), file=sys.stderr, flush=True)  # it may take minutes
                 try:
                     text, record = companions.transcribe(source, place, engine, facts.get("title") or facts["id"],
                                                          "zh" if facts["platform"] in MANDARIN else "", deadline + GRACE - time.monotonic())
