@@ -1,4 +1,5 @@
-"""Store pictures and MP4 files. Each platform may only be served by its own media hosts."""
+"""Store pictures and MP4 files. Only the media hosts of the platform are asked. They pass some files on to the networks of
+other companies, under names that keep changing. Such a hand-over is followed, nothing else leads away from the platform."""
 
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ def _type(answer: Any) -> str:
 
 def _open(session: Session, reader: Any, url: str, accept: str) -> Any:
     headers = {"Accept": accept, **({"Referer": reader.REFERER} if reader.REFERER else {})}
-    answer = session.start(url, reader.MEDIA, headers, timeout=45.0, onward=getattr(reader, "HANDS_ON", False))
+    answer = session.start(url, reader.MEDIA, headers, timeout=45.0, onward=True)
     if answer.status != 200:
         answer.close()
         usable(answer, reader.NAME)

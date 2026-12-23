@@ -180,6 +180,9 @@ class BilibiliTests(ReaderCase):
         post = self.read(self.link + "?p=2", {"view?bvid=": self.view(3), "cid=12&": play})
         self.assertEqual((post.id, post.title, post.notes, post.duration), ("BV1GJ411x7h7-p2", "视频 P2 第2集", ["part:2/3"], 200))
         self.assertEqual(self.read("https://www.bilibili.com/video/av80433022", {"view?aid=80433022": self.view(), "playurl": play}).id, "BV1GJ411x7h7")
+        self.assertEqual(post.cover, "http://i0.hdslb.com/c.jpg")
+        old = self.view(pic="https://i0.hdslb.com/bfs/archive/transparent.png")  # what the first videos have for a cover
+        self.assertIsNone(self.read(self.link, {"view?bvid=": old, "playurl": play}).cover)
 
     def test_a_paid_video_keeps_what_is_public(self):
         post = self.read(self.link, {"view?": self.view(), "playurl": data({"code": -10403, "message": "大会员专享限制"})})

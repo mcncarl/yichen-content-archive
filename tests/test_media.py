@@ -42,20 +42,20 @@ class VideoTests(MediaCase):
         self.assertEqual(self.wire.urls[1], "https://v3-web.douyinvod.com/v.mp4")
         self.assertEqual(self.wire.seen[1][1]["Referer"], "https://www.douyin.com/")
         self.fails({"snssdk.com": moved(VIDEO)}, "unexpected_redirect")
-        for place in ("https://evil.example/v.mp4", "http://127.0.0.1/v.mp4", "file:///etc/passwd"):
-            with self.subTest(place=place), self.assertRaises(SaveError) as caught:
-                media.save_video(self.session({"twimg.com": moved(place)}), x, ["https://video.twimg.com/v.mp4"], self.folder / "video.mp4", 1)
-            self.assertEqual(caught.exception.code, "host_not_allowed")
+        # Pages are never read anywhere else, whoever says so.
+        with self.assertRaises(SaveError) as caught:
+            self.session({"iesdouyin.com": moved("https://partner.example/share")}).get("https://www.iesdouyin.com/share/video/1/")
+        self.assertEqual(caught.exception.code, "host_not_allowed")
 
-    def test_douyin_hands_files_on_to_other_networks(self):
-        """Seen on real videos: v5-x.douyinvod.com sends the reader to v5-x under the name of another company."""
+    def test_the_platforms_servers_may_hand_a_file_on_to_another_network(self):
+        """Seen on real videos of Douyin and Bilibili: their own server sends the reader to a host of another company."""
         path = self.fetch({"snssdk.com": moved("https://v5.douyinvod.com/v.mp4"), "v5.douyinvod.com": moved("http://v5.partner.example/v.mp4"), "v5.partner.example": clip()})
         self.assertEqual((path.read_bytes(), self.wire.urls[2]), (MP4, "https://v5.partner.example/v.mp4"))
         for place in ("http://127.0.0.1/v.mp4", "https://10.0.0.8/v.mp4", "https://[::1]/v.mp4", "https://2130706433/v.mp4", "https://localhost/v.mp4", "https://nas/v.mp4",
                       "https://nas.local/v.mp4", "https://wiki.corp/v.mp4", "https://v5.partner.example:8443/v.mp4", "https://me:pw@v5.partner.example/v.mp4", "file:///etc/passwd"):
             with self.subTest(place=place):
                 self.fails({"snssdk.com": moved(place)}, "host_not_allowed")
-        with self.assertRaises(SaveError) as caught:  # only the site itself may send the reader there
+        with self.assertRaises(SaveError) as caught:  # nobody but the platform's own server may send the reader there
             media.save_video(self.session({}), douyin, ["https://v5.partner.example/v.mp4"], self.folder / "video.mp4", 1)
         self.assertEqual(caught.exception.code, "host_not_allowed")
         self.fails({"snssdk.com": moved("https://v5.partner.example/v.mp4"), "partner.example": Answer(b"MZ" + b"0" * 5000, kind="video/mp4")}, "unexpected_type")

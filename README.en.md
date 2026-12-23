@@ -32,10 +32,10 @@ You need Python 3.9 or newer, and [Node.js](https://nodejs.org) for the command 
 | --- | --- | --- | --- | --- |
 | Douyin | ✓ | ✓ whole picture posts | ✓ | |
 | Xiaohongshu | ✓ | ✓ all | ✓ | ✓ |
-| X | ✓ posts, threads, Articles | ✓ | ✓ 720p | |
+| X | ✓ posts, threads, Articles | ✓ | ✓ up to 720p | |
 | WeChat articles | ✓ with layout | ✓ in place | | |
 | Weibo | ✓ with the quoted original | ✓ | ✓ | |
-| Bilibili | ✓ title and description | ✓ cover | ✓ 720p | |
+| Bilibili | ✓ title and description | ✓ cover | ✓ up to 720p | |
 | Kuaishou | ✓ | ✓ | ✓ | |
 | TikTok | ✓ | ✓ | ✓ | ✓ |
 | Instagram | ✓ | ✓ whole carousels | ✓ | |
@@ -60,7 +60,7 @@ Xiaohongshu and TikTok captions are saved directly. For other videos you can ins
 ## Privacy
 
 - Your lists and files stay on your computer. There is no server and no tracking.
-- Requests go only to the platform of the link, and to the download networks Douyin itself hands some videos to. X is read through the public [FxTwitter](https://github.com/FxEmbed/FxEmbed) service, which learns which posts were read.
+- Requests go only to the platform of the link, and to the download networks it hands pictures and videos on to. X is read through the public [FxTwitter](https://github.com/FxEmbed/FxEmbed) service, which learns which posts were read.
 - No cookies are read and no logins are stored. Sharer details are removed from links.
 - Verification pages are never bypassed. The platform rests and the next run continues.
 

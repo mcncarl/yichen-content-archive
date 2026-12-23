@@ -37,4 +37,5 @@ jobs:
           python "$ARCHIVE" save --from links.txt --preview
           python "$ARCHIVE" status
           python "$ARCHIVE" search OpenAI
+          grep -rh -B 3 '"missing": "' kept --include=metadata.json || true
           find kept -type f | sort

@@ -9,7 +9,6 @@ from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, pr
 NAME = "抖音"
 HOSTS = ("douyin.com", "iesdouyin.com")
 MEDIA = ("douyinpic.com", "byteimg.com", "douyinvod.com", "snssdk.com", "douyincdn.com", "zjcdn.com")
-HANDS_ON = True  # its video servers pass some files on to the networks of other companies, under names that keep changing
 REFERER = "https://www.douyin.com/"
 SHORT = ("v.douyin.com",)
 GAP = 4.0  # faster reading ends in a browser check that lasts for a while

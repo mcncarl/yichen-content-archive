@@ -24,7 +24,7 @@
 3. 让这个标签页留在最前面，每隔 10 到 20 秒看一次 `window.__contentArchive.status` 和 `window.__contentArchive.count`。
    `message` 里写“标签页在后台”就是停住了，切回去才会继续。页面自己显示加载出错时，它会歇几秒再点页面上的“重试”。
 4. 滚到底以后它还会再等半分钟左右，确认没有新的才算完。`status` 变成 `done` 就是滚到底了，浏览器会下载一个文件，例如 `抖音收藏-2026-12-23.txt`。工具拦了下载时，分段读 `window.__contentArchive.text()`，自己写成文件。
-5. 告诉用户条数。`expected` 是页面上写的总数，和 `count` 对不上时把两个数字都说出来。小红书的总数把看不到的笔记也算在内，实测写 49 条，能打开的只有 34 条。
+5. 告诉用户条数。`expected` 是页面上写的总数，只有小红书会写，而且把看不到的笔记也算在内，实测写 49 条，能打开的只有 34 条。对不上时把两个数字都说出来。
 
 `status` 是 `error` 时看 `message`，通常是没有停在收藏页。`stopped` 表示提前停下，清单不完整，`message` 里写着原因：点了停止、页面被切走、要求验证、连着五分钟加载不出来，或者到了时间上限。刷新页面再运行一次就行，会从头滚。
 
@@ -42,7 +42,7 @@
 
 1. 用电脑浏览器打开上面的收藏页。
 2. 按 F12（Mac 按 ⌥⌘J），切到 Console。Chrome 第一次粘贴前要先输入 `allow pasting` 再回车。
-3. 粘贴 `favorites.js` 的完整内容，回车。
+3. 复制 `favorites.js` 的完整内容，粘贴，回车。Mac 在终端里运行 `pbcopy < "SKILL_DIR/scripts/favorites.js"` 就能复制，Windows 在 PowerShell 里用 `Get-Content -Raw -Encoding UTF8 "SKILL_DIR/scripts/favorites.js" | Set-Clipboard`。把 `SKILL_DIR` 换成真实路径再给用户。
 4. 右下角出现“已收集 N 条”。别切走这个标签页，等它自己滚到底。想提前停，点一下它。
 5. 清单会下载到“下载”文件夹。
 
@@ -67,6 +67,7 @@ python3 "SKILL_DIR/scripts/archive.py" save --from ~/Downloads/抖音收藏-2026
 python3 "SKILL_DIR/scripts/archive.py" save --from ~/Downloads/抖音收藏-2026-12-23.txt
 ```
 
+- 资料库不在默认位置时，每次都加上同一个 `--library 路径`。
 - 清单第一行写着来自哪个收藏，资料库里会带上这个标签，以后可以用 `--collection 抖音收藏` 搜。
 - 下个月再导出一次，用同样的命令。存过的自动跳过，只存新的。
 - 几百条要分很多次跑。抖音每条之间会停几秒，太快会被要求验证。
