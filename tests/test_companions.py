@@ -157,6 +157,16 @@ class SpeechTests(SpeechCase):
         self.save(X, "--transcribe", "whisper")
         self.assertIn("--language=", self.calls()[0]["argv"])
 
+    def test_words_alone_need_only_the_lightest_version(self):
+        self.install()
+        formats = [{"container": "mp4", "url": f"https://video.twimg.com/{size}/a.mp4", "bitrate": rate} for size, rate in (("1280x720", 2176000), ("480x270", 256000))]
+        wire = online(self, {"fxtwitter": x_answer(x_status(media={"videos": [{"url": formats[0]["url"], "formats": formats}]})), "video.twimg.com": clip()})
+        row = self.save(X, "--media", "images", "--transcribe", "whisper")["items"][0]
+        self.assertIn("说了一句话", self.item(row)[0])
+        self.assertEqual([url for url in wire.urls if "video.twimg.com" in url], [formats[1]["url"]])
+        self.save(X)
+        self.assertEqual(wire.urls[-1], formats[0]["url"])  # the picture asked for later is the good one
+
     def test_part_of_the_words_is_not_all_of_them(self):
         media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2)]}
         online(self, {"fxtwitter": x_answer(x_status(media=media)), "video.twimg.com": clip()})

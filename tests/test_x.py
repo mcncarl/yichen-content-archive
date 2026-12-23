@@ -44,17 +44,16 @@ class XTests(unittest.TestCase):
         self.assertIn("> 引用 @q：\n> 被引用\n> ![](https://pbs.twimg.com/media/q.jpg)\n> https://x.com/q/status/42", post.body)
         self.assertEqual(self.read(x_answer(x_status(poll={"choices": "?"}))).notes, ["article:poll_unreadable"])
 
-    def test_the_best_version_up_to_1080p_comes_first(self):
+    def test_the_best_version_up_to_720p_comes_first(self):
         def version(size, bitrate):
             return {"container": "mp4", "url": f"https://video.twimg.com/ext/{size}/v.mp4", "bitrate": bitrate}
         sizes = [version("3840x2160", 25128000), version("640x360", 832000), version("1920x1080", 10368000), version("1280x720", 2176000)]
         post = self.read(x_answer(x_status(media={"videos": [{"url": sizes[0]["url"], "formats": sizes}]})))
-        self.assertEqual(post.videos, [sizes[2]["url"]])
-        self.assertEqual(post.smaller, {sizes[2]["url"]: [sizes[3]["url"], sizes[1]["url"]]})
+        self.assertEqual((post.videos, post.smaller), ([sizes[3]["url"]], {sizes[3]["url"]: [sizes[1]["url"]]}))
         post = self.read(x_answer(x_status(media={"videos": [{"url": sizes[0]["url"], "formats": [version("5120x2880", 40000000), sizes[0]]}]})))
         self.assertEqual((post.videos, post.smaller), ([sizes[0]["url"]], {}))  # nothing smaller exists
-        portrait = version("1080x1920", 10368000)
-        self.assertEqual(self.read(x_answer(x_status(media={"videos": [{"url": "", "formats": [version("2160x3840", 25128000), portrait]}]}))).videos, [portrait["url"]])
+        portrait = version("720x1280", 2176000)
+        self.assertEqual(self.read(x_answer(x_status(media={"videos": [{"url": "", "formats": [version("1080x1920", 10368000), portrait]}]}))).videos, [portrait["url"]])
 
     def article(self, blocks, entities=(), media_entities=()):
         return {"title": "长文", "content": {"blocks": blocks, "entityMap": [{"key": k, "value": v} for k, v in entities]}, "media_entities": list(media_entities)}

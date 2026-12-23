@@ -32,7 +32,7 @@ You need Python 3.9 or newer, and [Node.js](https://nodejs.org) for the command 
 | --- | --- | --- | --- | --- |
 | Douyin | ✓ | ✓ whole picture posts | ✓ | |
 | Xiaohongshu | ✓ | ✓ all | ✓ | ✓ |
-| X | ✓ posts, threads, Articles | ✓ | ✓ | |
+| X | ✓ posts, threads, Articles | ✓ | ✓ 720p | |
 | WeChat articles | ✓ with layout | ✓ in place | | |
 | Weibo | ✓ with the quoted original | ✓ | ✓ | |
 | Bilibili | ✓ title and description | ✓ cover | ✓ 720p | |

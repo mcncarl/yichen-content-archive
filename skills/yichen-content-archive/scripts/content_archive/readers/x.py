@@ -133,14 +133,14 @@ def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], List[str]]
 
 
 def _versions(found: List[Tuple[Any, str]]) -> List[str]:
-    """The MP4 versions of one video, best first. X also offers 4K, where three minutes take more than 500 MB. Anything
-    above 1080p is left out as long as there is something else."""
+    """The MP4 versions of one video, best first. Above 720p X spends 80 MB a minute, and in 4K 190, so those are left out
+    as long as there is something else."""
     def height(url: str) -> int:
         size = re.search(r"/(\d{2,5})x(\d{2,5})/", url)
         return min(int(size[1]), int(size[2])) if size else 0
 
     ordered = [url for _, url in sorted(found, key=lambda one: one[0] if type(one[0]) is int else 0, reverse=True)]
-    return [url for url in ordered if height(url) <= 1080] or ordered[-1:]
+    return [url for url in ordered if height(url) <= 720] or ordered[-1:]
 
 
 def _defused(markdown: str) -> str:
