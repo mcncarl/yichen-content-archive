@@ -35,7 +35,8 @@ class DouyinTests(ReaderCase):
         self.assertIn("playwm", post.videos[0])
         item = {"play_addr": {"url_list": ["https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=0"]}}
         post = self.read(DOUYIN, {"iesdouyin.com": douyin(video=item)})
-        self.assertEqual(post.mirrors, {post.videos[0]: ["https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=1"]})
+        self.assertEqual(post.mirrors, {post.videos[0]: ["https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=1", "https://aweme.snssdk.com/play?video_id=v&ratio=540p&line=0"]})
+        self.assertEqual(post.smaller, {post.videos[0]: ["https://aweme.snssdk.com/play?video_id=v&ratio=540p&line=0"]})
 
     def test_a_picture_post_keeps_every_picture_and_not_its_background_music(self):
         images = [{"url_list": [f"https://p3-sign.douyinpic.com/{n}.webp", "https://other"]} for n in range(3)]

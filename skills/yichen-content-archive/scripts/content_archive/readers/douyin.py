@@ -45,13 +45,14 @@ def _post(work, item):
     images = [found for row in rows(item.get("images")) for found in [addresses(row.get("url_list"))] if found]
     video, stats = item.get("video") or {}, item.get("statistics") or {}
     clips = addresses(dig(video, "play_addr", "url_list"))
-    # A second line of the site, for the case that the first one fails.
-    clips = addresses(clips, [re.sub(r"([?&]line)=0\b", r"\1=1", url) for url in clips])
+    # A second line of the site and the next smaller picture. Now and then the first address ends at a server that does not answer.
+    lighter = [url for url in (re.sub(r"([?&]ratio)=720p\b", r"\1=540p", clip) for clip in clips) if url not in clips]
+    clips = addresses(clips, [re.sub(r"([?&]line)=0\b", r"\1=1", url) for url in clips], lighter)
     if not images and not clips:
         raise SaveError("unexpected_response", "抖音没有给出这条作品的视频或图片。")
     return Post(
         id=work.id, url=work.url, kind="images" if images else "video", body=prose(item.get("desc")) or "",
-        mirrors={found[0]: found[1:] for found in images or [clips]},
+        mirrors={found[0]: found[1:] for found in images or [clips]}, smaller={} if images or not lighter else {clips[0]: lighter},
         author=clean(dig(item, "author", "nickname")), handle=clean(dig(item, "author", "unique_id")),
         published_at=stamp(item.get("create_time")), images=[found[0] for found in images],
         videos=[] if images else clips[:1], cover=None if images else first_url(dig(video, "cover", "url_list")),

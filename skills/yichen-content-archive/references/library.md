@@ -47,6 +47,7 @@ content-archive/
 | 原因 | 意思 |
 | --- | --- |
 | `not_found`、`deleted_or_unavailable`、`link_invalid_or_expired` | 平台明确说已删除、不公开或链接失效 |
+| `videos:1:not_found` | 作品还在，但平台不把这个视频文件给没登录的人。文字和封面照存 |
 | `not_available` | 平台没有给出内容，也没说为什么。多半是删了或不公开，也可能是暂时不放行 |
 | `account_migrated` | 公众号换了主体，新链接在 `migrated_to` 里 |
 | `network_error`、`timeout`、`incomplete_download`、`certificate_error` | 网络问题，再跑一次。总是出现就检查网络、代理和系统时间 |
