@@ -71,12 +71,14 @@ class LibraryTests(ArchiveCase):
         evil = "../../etc | [x](javascript:alert(1)) <script>alert(1)</script> `id` $HOME\n---\nsource: evil"
         online(self, {"fxtwitter": x_answer(x_status(text=evil, author={"screen_name": "a", "name": "|<img src=x>\n# h"}, media=None))})
         row = self.save(X)["items"][0]
-        self.assertRegex(row["path"], r"^items/x/2025-12-18-[^/\\\\$`|<>()\[\]]+$")
+        day = local_day("2025-12-17T19:33:20Z")  # the 17th or the 18th, depending on where the test runs
+        self.assertRegex(row["path"], rf"^items/x/{day}-[^/\\\\$`|<>&;()\[\]]+$")
         index = (self.library / "index.md").read_text(encoding="utf-8")
-        table = [line for line in index.splitlines() if "2025-12-18" in line]
+        table = [line for line in index.splitlines() if day in line]
         self.assertEqual((len(table), table[0].count("|")), (1, 5))
         self.assertNotIn("<script", index + self.item(row)[0])
         self.assertNotIn("<img", index)
+        self.assertIn("<script>", self.item(row)[1]["title"])  # the data keeps what was written
         header = self.item(row)[0].split("\n---\n")[0]
         self.assertEqual([line.split(":")[0] for line in header.splitlines()[1:]], ["title", "platform", "author", "published_at", "source", "saved_at"])
 

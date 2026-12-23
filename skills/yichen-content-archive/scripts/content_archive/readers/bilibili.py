@@ -3,7 +3,7 @@
 import re
 
 from ..files import SaveError
-from ..posts import Post, addresses, clean, counts, dig, rows, stamp, usable
+from ..posts import Post, addresses, clean, counts, dig, prose, rows, stamp, usable
 
 NAME = "B 站"
 HOSTS = ("bilibili.com", "b23.tv")
@@ -65,7 +65,7 @@ def read(work, session):
     suffix = f"-p{part}" if part > 1 else ""
     return Post(
         id=code + suffix, url=f"https://www.bilibili.com/video/{code}/" + (f"?p={part}" if part > 1 else ""),
-        kind="video", title=title, body=clean(view.get("desc")) or "", author=clean(dig(view, "owner", "name")),
+        kind="video", title=title, body=prose(view.get("desc")) or "", author=clean(dig(view, "owner", "name")),
         published_at=stamp(view.get("pubdate")), videos=[found[0] for found in files], cover=view.get("pic"), notes=notes,
         mirrors={found[0]: found[1:] for found in files},
         duration=int(page.get("duration") or view.get("duration") or 0) or None,

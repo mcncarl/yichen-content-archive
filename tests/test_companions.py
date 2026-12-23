@@ -26,7 +26,7 @@ plan = json.loads((here / "plan.json").read_text(encoding="utf-8")) if (here / "
 if plan.get("code"):
     print("noise {", json.dumps(plan["error"]), file=sys.stderr); sys.exit(plan["code"])
 pathlib.Path(args["--output-dir"], "whisper_transcript_full.txt").write_text(plan.get("text", "说了一句话"), encoding="utf-8")
-print(json.dumps({"status": "DONE", "asr_model": "turbo"}))
+print("正在转写", json.dumps({"status": "DONE", "asr_model": "turbo"}))
 """
 
 
@@ -172,8 +172,7 @@ class FieldTheoryTests(ArchiveCase):
 
 class ToolTests(unittest.TestCase):
     def test_output_and_time_limit(self):
-        self.assertEqual(tools.run_tool([sys.executable, "-I", "-c", "import sys; print('字'); print('e', file=sys.stderr); sys.exit(3)"], 30,
-                                        {**os.environ, "PYTHONUTF8": "1"}), (3, "字\n", "e\n"))
+        self.assertEqual(tools.run_tool([sys.executable, "-X", "utf8", "-I", "-c", "import sys; print('字'); print('e', file=sys.stderr); sys.exit(3)"], 30), (3, "字\n", "e\n"))
         start = time.monotonic()
         with self.assertRaises(SaveError) as caught:
             tools.run_tool([sys.executable, "-I", "-c", "import time; time.sleep(60)"], 0.3)

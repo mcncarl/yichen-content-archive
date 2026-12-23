@@ -61,7 +61,7 @@ def transcribe(source: Path, folder: Path, engine: str, title: str) -> Tuple[str
         raise SaveError("companion_missing", "转文字要用 yichen-asr，还没有安装。", install=ASR_INSTALL)
     target = new_dir(folder / "transcript")
     try:
-        code, out, err = run_tool([sys.executable, "-I", "-B", str(script), "--input", str(source), "--output-dir", str(target),
+        code, out, err = run_tool([sys.executable, "-X", "utf8", "-I", "-B", str(script), "--input", str(source), "--output-dir", str(target),
                                    "--asr-engine", engine, "--title=" + title], TRANSCRIBE_SECONDS, env=_environment(engine))
     except SaveError as exc:
         exc.details["started"] = exc.code != "tool_unavailable"

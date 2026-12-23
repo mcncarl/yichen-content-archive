@@ -4,7 +4,7 @@ import unittest
 
 from content_archive.files import SaveError
 from content_archive.net import Session
-from content_archive.posts import assigned, clean, count, embedded, headline, spoken, stamp
+from content_archive.posts import assigned, clean, count, embedded, headline, prose, spoken, stamp
 from content_archive.readers import READERS, identify
 
 from .wire import DOUYIN, Answer, data, douyin, moved, online, page, router
@@ -276,7 +276,7 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(assigned("nothing", "window.S"))
 
     def test_foreign_text_is_defused(self):
-        self.assertEqual(clean("<img src=x>\u202e a\x00\r\n\n\n\nb  c"), "&lt;img src=x> a\n\nb c")
+        self.assertEqual((clean("<img src=x>\u202e a\x00\r\n\n\n\nb  c"), prose("<img src=x> a")), ("<img src=x> a\n\nb c", "&lt;img src=x> a"))
         self.assertEqual((clean("  "), clean(5), spoken("no captions")), (None, None, None))
 
 

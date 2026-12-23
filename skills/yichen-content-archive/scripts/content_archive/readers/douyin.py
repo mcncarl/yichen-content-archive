@@ -4,7 +4,7 @@ import re
 
 from ..files import SaveError
 from ..net import MOBILE
-from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, rows, stamp, usable
+from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, prose, rows, stamp, usable
 
 NAME = "抖音"
 HOSTS = ("douyin.com", "iesdouyin.com")
@@ -46,7 +46,7 @@ def _post(work, item):
     if not images and not clips:
         raise SaveError("unexpected_response", "抖音没有给出这条作品的视频或图片。")
     return Post(
-        id=work.id, url=work.url, kind="images" if images else "video", body=clean(item.get("desc")) or "",
+        id=work.id, url=work.url, kind="images" if images else "video", body=prose(item.get("desc")) or "",
         mirrors={found[0]: found[1:] for found in images or [clips]},
         author=clean(dig(item, "author", "nickname")), handle=clean(dig(item, "author", "unique_id")),
         published_at=stamp(item.get("create_time")), images=[found[0] for found in images],

@@ -3,7 +3,7 @@
 import re
 
 from ..files import SaveError
-from ..posts import Post, clean, counts, dig, embedded, rows, search, stamp, usable
+from ..posts import Post, clean, counts, dig, embedded, prose, rows, search, stamp, usable
 
 HEADERS = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9",
            "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}
@@ -40,7 +40,7 @@ def media(row):
 
 def text(row):
     caption = row.get("caption")
-    return clean(caption.get("text") if isinstance(caption, dict) else caption)
+    return prose(caption.get("text") if isinstance(caption, dict) else caption)
 
 
 def post(work, row, url, **changes):

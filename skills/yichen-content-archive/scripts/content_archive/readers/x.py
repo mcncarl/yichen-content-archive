@@ -11,7 +11,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..files import SaveError, fence, plain
-from ..posts import Post, clean, counts, dig, joined, rows, stamp
+from ..posts import Post, clean, counts, dig, joined, prose, rows, stamp
 
 NAME = "X"
 HOSTS = ("x.com", "twitter.com")
@@ -214,7 +214,7 @@ def _poll(value: Any) -> str:
     """The options of a poll. They are part of the post and appear nowhere in its text."""
     lines = []
     for row in rows(dig(value, "choices")):
-        label, share = clean(row.get("label")), row.get("percentage")
+        label, share = prose(row.get("label")), row.get("percentage")
         if label:
             lines.append(f"- {label}" + (f"（{share}%）" if type(share) in (int, float) else ""))
     if not lines:
@@ -237,14 +237,14 @@ def _single(status: Dict[str, Any], problems: List[str]) -> str:
         problems.extend(found)
         parts = [f"![封面]({cover})" if cover else "", body]
     else:
-        parts = [clean(status.get("text")) or "", *(f"![]({url})" for url in _photos(status))]
+        parts = [prose(status.get("text")) or "", *(f"![]({url})" for url in _photos(status))]
         if status.get("poll"):
             parts.append(_poll(status["poll"]))
             problems.extend([] if parts[-1] else ["poll_unreadable"])
     quote = status.get("quote")
     if isinstance(quote, dict) and quote.get("type") != "tombstone" and _ID.fullmatch(str(quote.get("id"))):
         name = _handle(quote)
-        text = clean(quote.get("text")) or clean(dig(quote, "article", "title")) or ""
+        text = prose(quote.get("text")) or prose(dig(quote, "article", "title")) or ""
         lines = [f"引用 @{name}：" if name else "引用：", *text.splitlines(), *(f"![]({url})" for url in _photos(quote)),
                  f"https://x.com/{name or 'i'}/status/{quote['id']}"]
         parts.append("\n".join("> " + line for line in lines))

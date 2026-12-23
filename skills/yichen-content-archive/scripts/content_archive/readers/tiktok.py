@@ -4,7 +4,7 @@ import json
 import re
 
 from ..files import SaveError
-from ..posts import Post, clean, counts, dig, first_url, rows, spoken, stamp, usable
+from ..posts import Post, clean, counts, dig, first_url, prose, rows, spoken, stamp, usable
 
 NAME = "TikTok"
 HOSTS = ("tiktok.com",)
@@ -41,7 +41,7 @@ def read(work, session):
     handle = clean(dig(item, "author", "uniqueId"))
     return Post(
         id=work.id, url=f"https://www.tiktok.com/@{handle or ''}/{'photo' if images else 'video'}/{work.id}",
-        kind="images" if images else "video", title=clean(dig(item, "imagePost", "title")), body=clean(item.get("desc")) or "",
+        kind="images" if images else "video", title=clean(dig(item, "imagePost", "title")), body=prose(item.get("desc")) or "",
         author=clean(dig(item, "author", "nickname")), handle=handle, published_at=stamp(item.get("createTime")),
         images=[url for url in images if url], videos=[address] if address and not images else [],
         cover=None if images else video.get("cover"), duration=None if images else video.get("duration") or None,

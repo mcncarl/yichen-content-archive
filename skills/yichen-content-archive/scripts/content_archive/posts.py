@@ -49,12 +49,17 @@ class Post:
 
 
 def clean(value: Any) -> Optional[str]:
-    """Readable text without invisible marks, or None. Written by strangers, so tags are defused as well."""
+    """Readable text without invisible marks, or None. For names and titles, which are escaped where they are written."""
     if not isinstance(value, str):
         return None
     text = re.sub(r"[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]", "", value).replace("\r\n", "\n").replace("\r", "\n")
     text = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch) != "Cc")
-    return plain(re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]{2,}", " ", text)).strip()) or None
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]{2,}", " ", text)).strip() or None
+
+
+def prose(value: Any) -> Optional[str]:
+    """The same for a body of text. Strangers wrote it, so tags are defused before it becomes Markdown."""
+    return plain(clean(value)) or None
 
 
 def count(value: Any) -> Any:
@@ -89,7 +94,7 @@ def stamp(value: Any) -> Optional[str]:
 
 def headline(text: Optional[str], chars: int = 60) -> Optional[str]:
     """A short name for a work without a title. Links, thread counters and topic marks at the end carry little."""
-    for line in (text or "").splitlines():
+    for line in (text or "").replace("&lt;", "<").splitlines():  # a body is escaped, a name is not
         line = re.sub(r"!?\[[^\]]*\]\([^)]*\)|https?://\S+", "", line[:500]).strip(" >-")
         if not re.search(r"\w", line) or re.fullmatch(r"\(?\d+\s*/\s*\d*\)?", line):
             continue
@@ -178,7 +183,7 @@ def spoken(data: str) -> Optional[str]:
     """The words of a WebVTT or SRT file, one caption per line without repeats."""
     lines: List[str] = []
     for block in re.split(r"\n\s*\n", data.replace("\r", "")) if "-->" in data else []:
-        words = clean(html.unescape(re.sub(r"<[^>]+>", "", block.partition("-->")[2].partition("\n")[2])))
+        words = prose(html.unescape(re.sub(r"<[^>]+>", "", block.partition("-->")[2].partition("\n")[2])))
         if words and (not lines or lines[-1] != words):
             lines.append(words)
     return "\n".join(lines) or None

@@ -5,7 +5,7 @@ import re
 
 from ..files import SaveError
 from ..net import MOBILE
-from ..posts import Post, addresses, clean, counts, dig, first_url, rows, stamp, usable
+from ..posts import Post, addresses, clean, counts, dig, first_url, prose, rows, stamp, usable
 
 NAME = "快手"
 HOSTS = ("kuaishou.com", "chenzhongtech.com", "gifshow.com")
@@ -34,7 +34,7 @@ def read(work, session):
         raise SaveError("not_found", "快手没有给出这条作品，可能已删除、不公开，或这次没有放行。")
     host = next((name for name in dig(payload, "atlas", "cdn") or [] if isinstance(name, str)), "tx2.a.kwimgs.com")
     return Post(
-        id=work.id, url=work.url, kind="images" if atlas else "video", body=clean(photo.get("caption")) or "",
+        id=work.id, url=work.url, kind="images" if atlas else "video", body=prose(photo.get("caption")) or "",
         author=clean(photo.get("userName")), published_at=stamp(photo.get("timestamp")),
         images=[path if path.startswith("http") else f"https://{host}/{path.lstrip('/')}" for path in atlas],
         videos=[] if atlas else clips[:1], mirrors={} if atlas else {clips[0]: clips[1:]},

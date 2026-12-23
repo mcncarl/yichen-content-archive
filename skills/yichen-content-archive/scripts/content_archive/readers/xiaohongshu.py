@@ -6,7 +6,7 @@ import urllib.parse
 
 from ..files import SaveError
 from ..net import MOBILE, TRANSIENT
-from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, rows, search, spoken, stamp, usable
+from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, prose, rows, search, spoken, stamp, usable
 
 NAME = "小红书"
 HOSTS = ("xiaohongshu.com", "rednote.com", "xhslink.com", "xhslink.cn")
@@ -54,7 +54,7 @@ def _post(work, note, session):
     images = [first_url(row.get("urlDefault"), row.get("url"), [one.get("url") for one in rows(row.get("infoList"))])
               for row in rows(note.get("imageList"))]
     images = [url for url in images if url]
-    title, body = clean(note.get("title")), clean(note.get("desc")) or ""
+    title, body = clean(note.get("title")), prose(note.get("desc")) or ""
     if not (title or body or images or clips):
         raise SaveError("unexpected_response", "小红书给出的笔记是空的。")
     seconds = dig(note, "video", "capa", "duration")

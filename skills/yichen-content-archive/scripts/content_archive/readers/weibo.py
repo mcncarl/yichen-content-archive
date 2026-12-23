@@ -6,7 +6,7 @@ import re
 import urllib.parse
 
 from ..files import SaveError
-from ..posts import Post, clean, counts, dig, first_url, rows, stamp, usable
+from ..posts import Post, clean, counts, dig, first_url, prose, rows, stamp, usable
 
 NAME = "微博"
 HOSTS = ("weibo.com", "weibo.cn")
@@ -67,7 +67,7 @@ def read(work, session):
     origin = row.get("retweeted_status")
     if isinstance(origin, dict):
         quoted, more, clips, extra = _content(origin, session)
-        name = clean(dig(origin, "user", "screen_name"))
+        name = prose(dig(origin, "user", "screen_name"))
         link = f"https://m.weibo.cn/detail/{origin.get('idstr') or origin.get('id')}" if origin.get("user") else ""
         lines = [f"转发 @{name}：" if name else "转发的原微博：", *(quoted or "（没有取到原文）").splitlines(), link]
         text = "\n\n".join(part for part in (text, "\n".join("> " + line for line in lines if line)) if part)
@@ -101,7 +101,7 @@ def _content(row, session):
         if video and video not in videos:
             videos.append(video)
             covers.extend(url for url in [dig(data, "page_pic") or info.get("big_pic_info")] if isinstance(url, str))
-    return clean(text), [url for url in dict.fromkeys(images) if url], videos, covers
+    return prose(text), [url for url in dict.fromkeys(images) if url], videos, covers
 
 
 def _picture(info):
