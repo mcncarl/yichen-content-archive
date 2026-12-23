@@ -196,7 +196,7 @@ class TiktokTests(ReaderCase):
 
     def test_a_photo_post(self):
         images = {"title": "", "images": [{"imageURL": {"urlList": [f"https://p16.tiktokcdn-us.com/{n}"]}} for n in (1, 2)]}
-        post = self.read(self.link, {"/video/": self.item(imagePost=images)})
+        post = self.read(self.link.replace("video", "photo"), {"/video/": self.item(imagePost=images)})
         self.assertEqual((post.kind, post.images, post.videos, post.url), ("images", ["https://p16.tiktokcdn-us.com/1", "https://p16.tiktokcdn-us.com/2"], [], self.link.replace("video", "photo")))
 
     def test_refusals(self):

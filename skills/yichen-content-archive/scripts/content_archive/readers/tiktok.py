@@ -21,7 +21,8 @@ def match(parts, query):
 
 
 def read(work, session):
-    page = usable(session.get(work.url, {"Accept-Language": "en-US,en;q=0.9"}), NAME)
+    # A photo post has no data under its own /photo/ address, but the same page under /video/ does.
+    page = usable(session.get(work.url.replace("/photo/", "/video/"), {"Accept-Language": "en-US,en;q=0.9"}), NAME)
     source = re.search(r'<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', page.text(), re.S)
     try:
         detail = dig(json.loads(source[1]) if source else None, "__DEFAULT_SCOPE__", "webapp.video-detail")
