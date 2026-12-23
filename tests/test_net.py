@@ -1,9 +1,13 @@
 """The one place that talks to servers: complete pages, certificates, size limits, pacing between works."""
 import gzip
-import io
+import http.client
+import socket
 import ssl
+import threading
 import unittest
-import urllib.request
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from content_archive import net, save
@@ -57,13 +61,131 @@ class PageTests(unittest.TestCase):
     def test_certificates_are_checked(self):
         context = net._certificates()
         self.assertEqual((context.verify_mode, context.check_hostname), (ssl.CERT_REQUIRED, True))
-        handlers = []
-        with patch.object(urllib.request, "build_opener", side_effect=lambda *found: handlers.extend(found) or unittest.mock.Mock()):
-            Session(("a.example",)).open("https://a.example/", {}, None, 5)
-        used = [handler._context for handler in handlers if isinstance(handler, urllib.request.HTTPSHandler)]
-        self.assertEqual(used, [context])
+        with patch.object(net.urllib.request, "getproxies", return_value={}):
+            line = Session(("a.example",))._connect("a.example", 5)
+        self.assertIsInstance(line, http.client.HTTPSConnection)
+        self.assertEqual((line._context, line.host, line.port), (context, "a.example", 443))
         code = net.failure(urllib.error.URLError(ssl.SSLCertVerificationError("x"))).code
         self.assertEqual(code, "certificate_error")
+
+
+class LineTests(unittest.TestCase):
+    """Connections are used again. A small server on this computer stands in for all hosts and counts the callers."""
+
+    def setUp(self):
+        self.seen = seen = []  # (number of the connection, path, headers)
+        self.lines = lines = []
+        asleep = threading.Event()
+        self.addCleanup(asleep.set)
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def setup(self):
+                super().setup()
+                lines.append(self)
+                self.number = len(lines)
+
+            def do_GET(self):
+                seen.append((self.number, self.path, dict(self.headers)))
+                body = b"x" * int(self.path.rpartition("=")[2] or 5) if "size=" in self.path else b"hello"
+                self.send_response(302 if self.path == "/moved" else 200)
+                self.send_header("Content-Length", str(len(body)))
+                if self.path == "/moved":
+                    self.send_header("Location", "https://b.example/there")
+                if self.path == "/visitor":
+                    self.send_header("Set-Cookie", "SUB=me; path=/")
+                self.end_headers()
+                try:
+                    self.wfile.write(body[:2] if self.path == "/stalls" else body)
+                    if self.path == "/stalls":
+                        asleep.wait(6)
+                except OSError:
+                    pass
+                self.close_connection = self.path == "/hangs-up"  # without a word about it
+
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.server.handle_error = lambda *_: None  # a reader that leaves early is part of the tests
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        opened = patch.object(Session, "_connect", lambda _, host, timeout: http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=timeout))
+        opened.start()
+        self.addCleanup(opened.stop)
+        self.session = Session(("a.example", "b.example"))
+        self.addCleanup(self.session.close)
+
+    def numbers(self):
+        return [number for number, _, _ in self.seen]
+
+    def test_requests_to_one_host_share_a_connection(self):
+        for path in ("1", "2", "moved", "3"):
+            self.assertEqual(self.session.get("https://a.example/" + path).body, b"hello")
+        self.assertEqual([(number, path) for number, path, _ in self.seen], [(1, "/1"), (1, "/2"), (1, "/moved"), (2, "/there"), (1, "/3")])
+        self.assertEqual(self.seen[0][2]["Host"][:9], "127.0.0.1")
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda n: self.session.get(f"https://a.example/{n}"), range(40)))
+        self.assertLessEqual(len(self.lines), 5)
+
+    def test_a_connection_the_server_gave_up_is_replaced(self):
+        self.session.get("https://a.example/hangs-up")
+        self.assertEqual(self.session.get("https://a.example/again").body, b"hello")
+        self.assertEqual(self.numbers(), [1, 2])
+        with patch.object(net.time, "monotonic", return_value=net.time.monotonic() + net.IDLE + 1):
+            self.session.get("https://a.example/later")
+        self.assertEqual(self.numbers(), [1, 2, 3])  # one that waited for long is not trusted
+        self.server.shutdown()
+        self.server.server_close()
+        for line in self.lines:
+            try:
+                line.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # this one is gone already
+        with self.assertRaises(SaveError) as caught:
+            self.session.get("https://a.example/gone")
+        self.assertEqual(caught.exception.code, "network_error")
+
+    def test_an_answer_that_was_not_read_to_its_end_blocks_nobody(self):
+        answer = self.session.start("https://a.example/?size=5000000", ("a.example",), {})
+        self.assertEqual(answer.read(10), b"x" * 10)
+        answer.close()
+        self.assertEqual(self.session.get("https://a.example/next").body, b"hello")
+        self.assertEqual(self.numbers(), [1, 2])
+
+    def test_a_server_that_stalls_is_waited_for_once(self):
+        began = net.time.monotonic()
+        with self.assertRaises(SaveError) as caught:
+            self.session.get("https://a.example/stalls", timeout=1.0)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertLess(net.time.monotonic() - began, 1.8)
+        self.assertEqual(self.session.get("https://a.example/next").body, b"hello")
+        self.assertEqual(self.numbers(), [1, 2])
+
+    def test_cookies_stay_with_their_host_and_forms_get_a_connection_of_their_own(self):
+        self.session.get("https://a.example/visitor")
+        self.session.get("https://a.example/page")
+        self.session.get("https://b.example/page")
+        self.assertEqual([headers.get("Cookie") for _, _, headers in self.seen], [None, "SUB=me", None])
+        self.session.get("https://a.example/form", data=b"a=1")
+        self.assertEqual((self.seen[-1][2]["Content-Type"], self.seen[-1][2]["Content-Length"]), ("application/x-www-form-urlencoded", "3"))
+        self.assertEqual(self.numbers(), [1, 1, 2, 3])
+
+
+class ProxyTests(unittest.TestCase):
+    def test_the_proxy_of_the_system_is_used_unless_a_host_is_excepted(self):
+        with patch.dict("os.environ", {"https_proxy": "http://me:pa%40ss@127.0.0.1:7890", "no_proxy": "b.example"}):
+            line = Session(())._connect("a.example", 5)
+            self.assertEqual((line.host, line.port, line._tunnel_host, line._tunnel_port), ("127.0.0.1", 7890, "a.example", 443))
+            self.assertEqual(line._tunnel_headers["Proxy-Authorization"], "Basic bWU6cGFAc3M=")
+            self.assertEqual(Session(())._connect("b.example", 5).host, "b.example")
+        with patch.dict("os.environ", {"https_proxy": "127.0.0.1:7890", "no_proxy": ""}):  # often written without a scheme
+            line = Session(())._connect("a.example", 5)
+            self.assertEqual((line.host, line.port, line._tunnel_host), ("127.0.0.1", 7890, "a.example"))
 
 
 class PaceTests(ArchiveCase):

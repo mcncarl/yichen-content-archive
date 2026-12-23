@@ -628,6 +628,8 @@ class Run:
 
         A platform that gave nothing this time rests. After a few such rounds it rests for long, so nobody waits for ever.
         """
+        for session in self.sessions.values():
+            session.close()
         for work, row, exc in self.walls:
             if work.platform in self.good:
                 gone = settled(self._remember(work, exc), recorded(work.url))

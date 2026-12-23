@@ -3,7 +3,7 @@ import json
 import unittest
 
 from content_archive.files import SaveError
-from content_archive.net import Session
+from content_archive.net import Session, allowed
 from content_archive.posts import assigned, clean, count, embedded, headline, prose, spoken, stamp
 from content_archive.readers import READERS, identify
 
@@ -82,6 +82,9 @@ class XiaohongshuTests(ReaderCase):
         for odd in ("not json", 5, json.dumps({"video": {"subtitles": "none"}})):
             with self.subTest(odd=odd):
                 self.assertIsNone(self.read(self.link, {"/discovery/item/": self.state(video={**video, "mediaV2": odd})}).captions)
+
+    def test_readers_abroad_get_other_servers(self):
+        self.assertTrue(allowed("http://sns-v11.rednotecdn.com/stream/v.mp4", READERS["xiaohongshu"].MEDIA))  # seen from the United States
 
     def test_a_link_without_its_token_is_refused_before_any_request(self):
         self.refuses(f"https://www.xiaohongshu.com/explore/{NOTE}", {}, "share_link_needed")
