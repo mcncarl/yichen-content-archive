@@ -113,21 +113,23 @@ def _inline(block: Dict[str, Any], entities: Dict[str, Any], problems: List[str]
     return "".join(out) + plain(text[cursor:])
 
 
-def _media(article: Dict[str, Any]) -> Dict[str, str]:
-    """Photo addresses by every identifier a block may use. Video covers are not photos of the text."""
-    found: Dict[str, str] = {}
-    for entity in article.get("media_entities") or []:
-        info = entity.get("media_info") if isinstance(entity, dict) else None
-        url = _text(info.get("original_img_url") or info.get("media_url_https")) if isinstance(info, dict) else None
-        if not url:
+def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], Optional[str]]]:
+    """(picture, video) by every identifier a block may use. A video comes with a still picture of itself."""
+    found: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+    for entity in rows(article.get("media_entities")):
+        info = entity.get("media_info") if isinstance(entity.get("media_info"), dict) else {}
+        still = _text(info.get("original_img_url")) or _text(info.get("media_url_https")) or _text(dig(info, "preview_image", "original_img_url"))
+        clip = max(((row["bit_rate"] if type(row.get("bit_rate")) is int else 0, row["url"]) for row in rows(info.get("variants"))
+                    if row.get("content_type") == "video/mp4" and _text(row.get("url"))), default=(0, None))[1]
+        if not still and not clip:
             continue
         for key in ("media_id", "media_key", "id"):
             identifier = _text(str(entity.get(key) or ""))
             if identifier:
-                found[identifier] = url
+                found[identifier] = (still, clip)
                 tail = re.search(r"(\d{8,})$", identifier)
                 if tail:
-                    found[tail.group(1)] = url
+                    found[tail.group(1)] = (still, clip)
     return found
 
 
@@ -144,7 +146,8 @@ def _defused(markdown: str) -> str:
     return "\n".join(lines) + (f"\n{inside}" if inside else "")
 
 
-def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, str], problems: List[str]) -> str:
+def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tuple[Optional[str], Optional[str]]],
+            problems: List[str], videos: List[str]) -> str:
     parts = []
     for value in block.get("entityRanges") or []:
         entity = entities.get(str(value.get("key"))) if isinstance(value, dict) else None
@@ -152,9 +155,13 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, st
         if kind == "MEDIA":
             caption = re.sub(r"[\[\]\s]+", " ", _text(data.get("caption")) or "").strip()
             for item in data.get("mediaItems") or [{}]:
-                url = media.get(str(item.get("mediaId"))) if isinstance(item, dict) else None
-                if url:
-                    parts.append(f"![{caption}]({url})")
+                still, clip = media.get(str(item.get("mediaId")), (None, None)) if isinstance(item, dict) else (None, None)
+                if clip:  # the file itself is linked at the end, under the same number
+                    videos.append(clip)
+                    caption = f"视频 {len(videos)}" + (f"：{caption}" if caption else "")
+                    parts.append(f"![{caption}]({still})" if still else f"（{caption}）")
+                elif still:
+                    parts.append(f"![{caption}]({still})")
                 else:
                     problems.append("media_missing")
         elif kind == "TWEET" and _ID.fullmatch(str(data.get("tweetId"))):
@@ -170,8 +177,8 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, st
     return "\n\n".join(parts)
 
 
-def article_markdown(article: Dict[str, Any]) -> Tuple[str, List[str]]:
-    """Body Markdown plus the reasons, if any, why it is not the complete Article."""
+def article_markdown(article: Dict[str, Any], videos: List[str]) -> Tuple[str, List[str]]:
+    """Body Markdown plus the reasons, if any, why it is not the complete Article. Its videos are added to the list."""
     problems: List[str] = []
     content = article.get("content")
     blocks = content.get("blocks") if isinstance(content, dict) else None
@@ -188,7 +195,7 @@ def article_markdown(article: Dict[str, Any]) -> Tuple[str, List[str]]:
         kind = block.get("type") or "unstyled"
         number = number + 1 if kind == "ordered-list-item" else 0
         if kind == "atomic":
-            line = _atomic(block, entities, media, problems)
+            line = _atomic(block, entities, media, problems, videos)
         elif kind == "code-block":
             code = str(block.get("text") or "")
             line = f"{fence(code, 3)}\n{code}\n{fence(code, 3)}"
@@ -242,12 +249,12 @@ def _handle(status: Dict[str, Any]) -> Optional[str]:
     return handle if handle and re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle) else None
 
 
-def _single(status: Dict[str, Any], problems: List[str]) -> str:
-    """Text, photos, poll and quoted post of one post. An Article replaces the text."""
+def _single(status: Dict[str, Any], problems: List[str], videos: List[str]) -> str:
+    """Text, photos, poll and quoted post of one post. An Article replaces the text and adds its videos to the list."""
     article = status.get("article") if isinstance(status.get("article"), dict) else None
     if article:
         cover = _text(dig(article, "cover_media", "media_info", "original_img_url"))
-        body, found = article_markdown(article)
+        body, found = article_markdown(article, videos)
         problems.extend(found)
         parts = [f"![封面]({cover})" if cover else "", body]
     else:
@@ -271,12 +278,14 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
     chain = [row for row in thread if _handle(row) == handle and _ID.fullmatch(str(row.get("id")))]
     if number not in {str(row["id"]) for row in chain} or len(chain) < 2:
         chain = [status]
-    videos, covers = [], []
-    for row in [post for own in chain for post in (own, own.get("quote")) if isinstance(post, dict)]:  # quoted posts included
-        clips, stills = _videos(row)
-        videos.extend(clips)
-        covers.extend(stills)
-    body = joined([(f"https://x.com/{handle or 'i'}/status/{row['id']}", _single(row, problems)) for row in chain])
+    videos, covers, parts = [], [], []
+    for row in chain:
+        parts.append((f"https://x.com/{handle or 'i'}/status/{row['id']}", _single(row, problems, videos)))
+        for one in (row, row.get("quote")):  # videos of a quoted post belong to the picture
+            clips, stills = _videos(one) if isinstance(one, dict) else ([], [])
+            videos.extend(clips)
+            covers.extend(stills)
+    body = joined(parts)
     images = list(dict.fromkeys(re.findall(r"!\[[^\]\n]{0,300}\]\((https://pbs\.twimg\.com/[^)\s]+)\)", body)))
     article = isinstance(status.get("article"), dict)
     return Post(

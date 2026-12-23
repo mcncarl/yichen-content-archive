@@ -60,6 +60,22 @@ class XTests(unittest.TestCase):
         self.assertEqual(post.body.split("\n\n"), ["## 小标题", "🚀[看这里](https://example.com/a(b%29) **重点** ", "1. 一", "2. 二", "> 引\n> 用",
                                                    "[嵌入的帖子](https://x.com/i/status/42)", "![](https://pbs.twimg.com/media/z.jpg)"])
 
+    def test_the_videos_of_an_article_are_numbered_where_they_stand(self):
+        def block(key):
+            return {"type": "atomic", "text": " ", "entityRanges": [{"key": key, "offset": 0, "length": 1}]}
+
+        def clip(number):
+            return {"media_id": number, "media_info": {"__typename": "ApiVideo", "preview_image": {"original_img_url": f"https://pbs.twimg.com/{number}.jpg"}, "variants": [
+                {"content_type": "application/x-mpegURL", "url": "https://video.twimg.com/list.m3u8"}, {"bit_rate": 256000, "content_type": "video/mp4", "url": f"https://video.twimg.com/{number}-low.mp4"},
+                {"bit_rate": 832000, "content_type": "video/mp4", "url": f"https://video.twimg.com/{number}-high.mp4"}]}}
+        essay = self.article([{"text": "开头"}, block("1"), {"text": "中间"}, block("2")],
+                             [(key, {"type": "MEDIA", "data": {"caption": note, "mediaItems": [{"mediaId": number}]}}) for key, number, note in (("1", "11111111", "演示"), ("2", "22222222", ""))],
+                             [clip("22222222"), clip("11111111")])
+        post = self.read(x_answer(x_status(article=essay)))
+        self.assertEqual(post.videos, ["https://video.twimg.com/11111111-high.mp4", "https://video.twimg.com/22222222-high.mp4"])
+        self.assertEqual(post.body.split("\n\n"), ["开头", "![视频 1：演示](https://pbs.twimg.com/11111111.jpg)", "中间", "![视频 2](https://pbs.twimg.com/22222222.jpg)"])
+        self.assertEqual((post.notes, post.images, post.cover), ([], ["https://pbs.twimg.com/11111111.jpg", "https://pbs.twimg.com/22222222.jpg"], None))
+
     def test_an_incomplete_article_says_so(self):
         essay = self.article([{"type": "unstyled", "text": "可读"}, {"type": "atomic", "text": " ", "entityRanges": [{"key": "9", "offset": 0, "length": 1}]}, {"type": "poll", "text": "x"}, "junk"])
         post = self.read(x_answer(x_status(article=essay)))
