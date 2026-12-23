@@ -88,6 +88,17 @@ def transcribe(source: Path, folder: Path, engine: str, title: str, language: st
     return text, {"source": engine, "model": report.get("asr_model") if isinstance(report.get("asr_model"), str) else None}
 
 
+def _rows(text: str) -> Optional[List[Any]]:
+    """The JSON list at the end of what ft printed. Its banner and its news stand in front of every answer."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    for start in re.finditer(r"^\[", plain, re.M):
+        try:
+            return json.loads(plain[start.start():])
+        except ValueError:
+            continue
+    return None
+
+
 def field_theory(most: int = 100000, page: int = 500) -> List[str]:
     """Links of the X bookmarks that Field Theory already keeps on this computer. Nothing is synced here."""
     program = shutil.which("ft")
@@ -96,11 +107,8 @@ def field_theory(most: int = 100000, page: int = 500) -> List[str]:
     links: Dict[str, None] = {}
     for offset in range(0, most, page):
         code, out, _ = run_tool([program, "list", "--limit", str(page), "--offset", str(offset), "--json"], 120)
-        try:
-            rows = json.loads(out) if not code else None
-        except ValueError:
-            rows = None
-        if not isinstance(rows, list):
+        rows = _rows(out) if not code else None
+        if rows is None:
             raise SaveError("bookmarks_unavailable", "Field Theory 没有给出书签。先运行 ft sync，再试一次。")
         for row in rows:
             number = str((row.get("tweetId") or row.get("id") or "") if isinstance(row, dict) else "")

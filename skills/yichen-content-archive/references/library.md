@@ -71,7 +71,7 @@ content-archive/
 | `target_mismatch`、`parse_failed` | 返回了别的内容，或页面读不懂，没有保存 |
 | `missing_content`、`content_too_short` | 公众号页面里没有正文，或只有几个字 |
 | `members_only` | B 站大会员或充电内容 |
-| `wrong_link_type`、`unsupported`、`unsupported_url`、`invalid_url` | 链接不是单条内容，或平台不支持 |
+| `wrong_link_type`、`unsupported`、`unsupported_url`、`invalid_url` | 链接不是单条内容，或者这个平台、这种内容不登录读不到，例如抖音的“文章” |
 
 开始前就停下时，原因在 `error` 里：`busy` 是另一个任务正在写同一个资料库，`not_an_archive` 是那个文件夹里有别的东西，`no_archive` 是还没有资料库，`no_links` 和 `no_link_file` 是没给链接或文件读不到，`bookmarks_unavailable` 是 Field Theory 没给出书签，`invalid_option` 是选项写错了。
 

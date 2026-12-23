@@ -9,17 +9,19 @@ from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, pr
 NAME = "抖音"
 HOSTS = ("douyin.com", "iesdouyin.com")
 MEDIA = ("douyinpic.com", "byteimg.com", "douyinvod.com", "snssdk.com", "douyincdn.com", "zjcdn.com")
+HANDS_ON = True  # its video servers pass some files on to the networks of other companies, under names that keep changing
 REFERER = "https://www.douyin.com/"
 SHORT = ("v.douyin.com",)
 GAP = 4.0  # faster reading ends in a browser check that lasts for a while
 
 
 def match(parts, query):
-    found = re.search(r"/(video|note|slides)/(\d{6,24})(?:/|$)", parts.path)
+    found = re.search(r"/(video|note|slides|article)/(\d{6,24})(?:/|$)", parts.path)
     number = found[2] if found else query.get("modal_id", "")
     if not re.fullmatch(r"\d{6,24}", number):
         return None
-    return number, f"https://www.douyin.com/{'note' if found and found[1] != 'video' else 'video'}/{number}"
+    kind = found[1].replace("slides", "note") if found else "video"
+    return number, f"https://www.douyin.com/{kind}/{number}"
 
 
 def read(work, session):
@@ -32,8 +34,11 @@ def read(work, session):
         for item in rows(dig(info, "item_list")):
             if str(item.get("aweme_id")) == work.id:
                 return _post(work, item)
-        if any(str(row.get("aweme_id")) == work.id for row in rows(dig(info, "filter_list"))):
-            raise SaveError("not_found", "这条抖音已删除、设为私密或不公开。")
+        for row in rows(dig(info, "filter_list")):
+            if str(row.get("aweme_id")) == work.id:
+                if "article" in str(row.get("filter_reason")):  # alive, but only the app and signed-in pages show the text
+                    raise SaveError("unsupported", "这是抖音的“文章”，不登录读不到正文，存不了。")
+                raise SaveError("not_found", "这条抖音已删除、设为私密或不公开。")
     raise SaveError("unexpected_response", "抖音的分享页里没有这条作品，页面可能改版了，也可能这次没有放行。")
 
 
@@ -41,7 +46,7 @@ def _post(work, item):
     images = [found for row in rows(item.get("images")) for found in [addresses(row.get("url_list"))] if found]
     video, stats = item.get("video") or {}, item.get("statistics") or {}
     clips = addresses(dig(video, "play_addr", "url_list"))
-    # Some older files are handed on to unknown servers. The site's own second line usually is not.
+    # A second line of the site, for the case that the first one fails.
     clips = addresses(clips, [re.sub(r"([?&]line)=0\b", r"\1=1", url) for url in clips])
     if not images and not clips:
         raise SaveError("unexpected_response", "抖音没有给出这条作品的视频或图片。")

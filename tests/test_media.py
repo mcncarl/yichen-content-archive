@@ -41,10 +41,24 @@ class VideoTests(MediaCase):
         self.assertEqual(path.read_bytes(), MP4)
         self.assertEqual(self.wire.urls[1], "https://v3-web.douyinvod.com/v.mp4")
         self.assertEqual(self.wire.seen[1][1]["Referer"], "https://www.douyin.com/")
+        self.fails({"snssdk.com": moved(VIDEO)}, "unexpected_redirect")
         for place in ("https://evil.example/v.mp4", "http://127.0.0.1/v.mp4", "file:///etc/passwd"):
+            with self.subTest(place=place), self.assertRaises(SaveError) as caught:
+                media.save_video(self.session({"twimg.com": moved(place)}), x, ["https://video.twimg.com/v.mp4"], self.folder / "video.mp4", 1)
+            self.assertEqual(caught.exception.code, "host_not_allowed")
+
+    def test_douyin_hands_files_on_to_other_networks(self):
+        """Seen on real videos: v5-x.douyinvod.com sends the reader to v5-x under the name of another company."""
+        path = self.fetch({"snssdk.com": moved("https://v5.douyinvod.com/v.mp4"), "v5.douyinvod.com": moved("http://v5.partner.example/v.mp4"), "v5.partner.example": clip()})
+        self.assertEqual((path.read_bytes(), self.wire.urls[2]), (MP4, "https://v5.partner.example/v.mp4"))
+        for place in ("http://127.0.0.1/v.mp4", "https://10.0.0.8/v.mp4", "https://[::1]/v.mp4", "https://2130706433/v.mp4", "https://localhost/v.mp4", "https://nas/v.mp4",
+                      "https://nas.local/v.mp4", "https://wiki.corp/v.mp4", "https://v5.partner.example:8443/v.mp4", "https://me:pw@v5.partner.example/v.mp4", "file:///etc/passwd"):
             with self.subTest(place=place):
                 self.fails({"snssdk.com": moved(place)}, "host_not_allowed")
-        self.fails({"snssdk.com": moved(VIDEO)}, "unexpected_redirect")
+        with self.assertRaises(SaveError) as caught:  # only the site itself may send the reader there
+            media.save_video(self.session({}), douyin, ["https://v5.partner.example/v.mp4"], self.folder / "video.mp4", 1)
+        self.assertEqual(caught.exception.code, "host_not_allowed")
+        self.fails({"snssdk.com": moved("https://v5.partner.example/v.mp4"), "partner.example": Answer(b"MZ" + b"0" * 5000, kind="video/mp4")}, "unexpected_type")
 
     def test_a_broken_transfer_starts_over(self):
         self.assertEqual(self.fetch({"snssdk.com": [clip(broken=Dropped()), clip(short=9), clip()]}).read_bytes(), MP4)
@@ -55,13 +69,12 @@ class VideoTests(MediaCase):
         self.assertEqual(len(self.wire.seen), 2)  # a slow host gets one second chance, not two
 
     def test_a_mirror_is_asked_only_after_the_first_address_failed(self):
-        answers = {"line=0": moved("https://random.elsewhere.example/v.mp4"), "line=1": moved("https://v95.douyinvod.com/v.mp4"), "v95.douyinvod.com": clip()}
+        answers = {"line=0": page("", status=403), "line=1": moved("https://v95.douyinvod.com/v.mp4"), "v95.douyinvod.com": clip()}
         urls = ["https://aweme.snssdk.com/play?line=0", "https://aweme.snssdk.com/play?line=1"]
         self.assertEqual(media.save_video(self.session(answers), douyin, urls, self.folder / "video.mp4", 1).read_bytes(), MP4)
-        self.assertFalse(any("elsewhere" in url for url in self.wire.urls))
         media.save_video(self.session({"line=0": clip()}), douyin, urls, self.folder / "video.mp4", 1)
         self.assertEqual(len(self.wire.seen), 1)
-        answers = {"line=0": [ConnectionResetError(), clip()], "line=1": moved("https://random.elsewhere.example/v.mp4")}
+        answers = {"line=0": [ConnectionResetError(), clip()], "line=1": page("", status=403)}
         media.save_video(self.session(answers), douyin, urls, self.folder / "video.mp4", 1)  # the mirror was no help, the first address recovers
         self.assertEqual([url[-1] for url in self.wire.urls], ["0", "1", "0"])
         with self.assertRaises(SaveError) as caught:  # another copy of a large file is just as large
@@ -72,7 +85,7 @@ class VideoTests(MediaCase):
         self.fails({"snssdk.com": page("<html>login</html>")}, "unexpected_type")
         self.fails({"snssdk.com": Answer(b"", kind="video/mp4")}, "incomplete_download")
         self.fails({"snssdk.com": page("", status=403)}, "login_required")
-        large = b"0" * (1024 * 1024 + 1)
+        large = MP4 + b"0" * (1024 * 1024)
         self.assertEqual(self.fails({"snssdk.com": Answer(b"", kind="video/mp4", Content_Length=str(700 * 1024 ** 2))}, "video_too_large", megabytes=500).details, {"megabytes": 700})
         self.fails({"snssdk.com": Answer(large, kind="video/mp4", Content_Length=None)}, "video_too_large")  # no size was announced
         self.assertEqual(self.fetch({"snssdk.com": Answer(MP4, kind="application/octet-stream", Content_Length=None)}).read_bytes(), MP4)

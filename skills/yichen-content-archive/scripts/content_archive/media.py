@@ -24,6 +24,7 @@ IMAGE_TYPES = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/pjpeg": ".jpg",
                "image/webp": ".webp", "image/bmp": ".bmp", "image/avif": ".avif", "image/heic": ".heic", "image/heif": ".heic"}
 MAGIC = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"), (b"GIF87a", ".gif"), (b"GIF89a", ".gif"), (b"BM", ".bmp"))
 UNNAMED = {"", "application/octet-stream", "binary/octet-stream"}
+BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide"}  # one of them stands at the beginning of every MP4 file
 
 
 def _size(answer: Any) -> Optional[int]:
@@ -37,7 +38,7 @@ def _type(answer: Any) -> str:
 
 def _open(session: Session, reader: Any, url: str, accept: str) -> Any:
     headers = {"Accept": accept, **({"Referer": reader.REFERER} if reader.REFERER else {})}
-    answer = session.start(url, reader.MEDIA, headers, timeout=45.0)
+    answer = session.start(url, reader.MEDIA, headers, timeout=45.0, onward=getattr(reader, "HANDS_ON", False))
     if answer.status != 200:
         answer.close()
         usable(answer, reader.NAME)
@@ -166,6 +167,8 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
                     raise failure(exc) from None
                 if not chunk:
                     break
+                if not written and chunk[4:8] not in BOXES:
+                    raise SaveError("unexpected_type", "返回的不是 MP4 视频。")
                 written += handle.write(chunk)
         if not written or (expected is not None and written != expected):
             raise SaveError("incomplete_download", "视频没有传完整。")

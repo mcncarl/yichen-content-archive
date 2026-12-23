@@ -32,7 +32,7 @@ GAP = 1.0  # seconds between two works of one platform
 GRACE = 60.0  # seconds a running download may exceed the time of the run
 SPARE = 1024 ** 3  # bytes that stay free on the disk
 # Reasons that will not change by asking again. Such links are remembered and skipped.
-FINAL = frozenset({"not_found", "target_mismatch", "deleted_or_unavailable", "link_invalid_or_expired", "account_migrated"})
+FINAL = frozenset({"not_found", "target_mismatch", "deleted_or_unavailable", "link_invalid_or_expired", "account_migrated", "unsupported"})
 # Gaps that another run may fill. The attempts are counted.
 OPEN = TRANSIENT | {"rate_limited", "login_required", "write_failed", "interrupted", "http_error", "host_not_allowed", "out_of_time"}
 # The transcription is not set up. Every later run looks again, but only the user can change it.

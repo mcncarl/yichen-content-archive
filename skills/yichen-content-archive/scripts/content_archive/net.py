@@ -32,6 +32,10 @@ _KEPT = frozenset({"__biz", "mid", "idx", "sn", "chksm", "action", "album_id", "
                    "xsec_source"})
 
 
+# Names that only mean something inside one network, and bare numbers, are nothing a public site may send us to.
+_PUBLIC = re.compile(r"(?:[a-z0-9_-]+\.)+(?!(?:local|localhost|internal|intranet|lan|home|corp|arpa)$)[a-z][a-z0-9-]+")
+
+
 class Response(NamedTuple):
     status: int
     url: str
@@ -48,10 +52,10 @@ class Response(NamedTuple):
             return None
 
 
-def allowed(url: Any, hosts: Tuple[str, ...]) -> Optional[str]:
-    """The https address to request, or None when it lies outside these hosts.
+def allowed(url: Any, hosts: Optional[Tuple[str, ...]]) -> Optional[str]:
+    """The https address to request, or None when it lies outside these hosts. Without hosts, any public name will do.
 
-    HTTPS with certificate checks on a fixed list of hosts also keeps requests away from private addresses.
+    HTTPS with certificate checks for a public name also keeps requests away from private addresses.
     """
     if not isinstance(url, str) or not url.strip() or re.search(r"[\s\x00-\x1f\\]", url.strip()):
         return None
@@ -65,7 +69,7 @@ def allowed(url: Any, hosts: Tuple[str, ...]) -> Optional[str]:
         return None
     host = (parts.hostname or "").lower().rstrip(".")
     if (parts.scheme.lower() not in {"http", "https"} or "@" in parts.netloc or port not in {None, 80, 443}
-            or not any(host == suffix or host.endswith("." + suffix) for suffix in hosts)):
+            or not (_PUBLIC.fullmatch(host) if hosts is None else any(host == suffix or host.endswith("." + suffix) for suffix in hosts))):
         return None
     # Some hosts put readable names into the path. HTTP needs them percent-encoded.
     path, query = (urllib.parse.quote(part, safe="/%:@!$&'()*+,;=~?-._") for part in (parts.path, parts.query))
@@ -123,10 +127,11 @@ class Session:
         return opener.open(urllib.request.Request(url, headers=headers, data=data), timeout=timeout)
 
     def start(self, url: str, hosts: Tuple[str, ...], headers: Dict[str, str], data: Optional[bytes] = None,
-              timeout: float = 20.0, follow: bool = True) -> Any:
-        """An open answer. Redirects are followed only inside the given hosts."""
-        for _ in range(MAX_HOPS + 1):
-            target = allowed(url, hosts)
+              timeout: float = 20.0, follow: bool = True, onward: bool = False) -> Any:
+        """An open answer. Redirects are followed only inside the given hosts. With onward, these hosts may also hand the
+        request on to others. Cookies stay behind either way."""
+        for hop in range(MAX_HOPS + 1):
+            target = allowed(url, None if onward and hop else hosts)
             if target is None:
                 raise SaveError("host_not_allowed", "地址不在这个平台自己的服务器上，已停下。")
             try:

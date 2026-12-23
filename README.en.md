@@ -60,7 +60,7 @@ Xiaohongshu and TikTok captions are saved directly. For other videos you can ins
 ## Privacy
 
 - Your lists and files stay on your computer. There is no server and no tracking.
-- Requests go only to the platform of the link. X is the one exception. It is read through the public [FxTwitter](https://github.com/FxEmbed/FxEmbed) service, which learns which posts were read.
+- Requests go only to the platform of the link, and to the download networks Douyin itself hands some videos to. X is read through the public [FxTwitter](https://github.com/FxEmbed/FxEmbed) service, which learns which posts were read.
 - No cookies are read and no logins are stored. Sharer details are removed from links.
 - Verification pages are never bypassed. The platform rests and the next run continues.
 

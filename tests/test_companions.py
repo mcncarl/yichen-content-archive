@@ -291,12 +291,16 @@ class SpeechTests(SpeechCase):
 
 
 class FieldTheoryTests(ArchiveCase):
+    # The real program prints this in front of every answer, also when it was asked for JSON.
+    BANNER = "\n   \x1b[2m┌──────┐\x1b[0m\n   \x1b[2m│\x1b[0m  \x1b[1mF i e l d   T h e o r y\x1b[0m\n\n  What is new\n[1.4] folders\n"
+
     def install(self, rows, code=0):
         program = self.root / "bin/ft"
         program.parent.mkdir(exist_ok=True)
         program.write_text(f"#!{sys.executable}\nimport json, sys\nrows = json.loads({json.dumps(json.dumps(rows))})\n"
                            "limit, offset = int(sys.argv[3]), int(sys.argv[5])\n"
-                           f"print(json.dumps(rows[offset:offset + limit]) if isinstance(rows, list) else rows)\nsys.exit({code})\n", encoding="utf-8")
+                           f"sys.stdout.reconfigure(encoding='utf-8')\nprint({self.BANNER!r})\n"
+                           f"print(json.dumps(rows[offset:offset + limit], indent=2) if isinstance(rows, list) else rows)\nsys.exit({code})\n", encoding="utf-8")
         program.chmod(0o755)
         os.environ["PATH"] = str(program.parent)
 

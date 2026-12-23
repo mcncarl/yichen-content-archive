@@ -40,6 +40,15 @@ class FirstRunTests(ArchiveCase):
         self.assertIn(f"[一条测试视频]({out['items'][0]['path']}/content.md) | 视频 |", index)
         self.assertEqual([row["platform"] for row in json.loads((self.library / "index.json").read_text(encoding="utf-8"))["items"]], ["x", "douyin"])
 
+    def test_a_kind_that_cannot_be_read_is_named_in_the_lists_and_not_asked_for_again(self):
+        article = router({"item_list": [], "filter_list": [{"aweme_id": "7000000000000000001", "filter_reason": "long_article_low_version"}]})
+        wire = online(self, {"iesdouyin.com": article})
+        link = DOUYIN.replace("video", "article")
+        for _ in range(2):
+            self.assertEqual(self.save(link, code=1)["counts"], {"links": 1, "unavailable": 1})
+        self.assertEqual(len(wire.seen), 1)
+        self.assertRegex((self.library / "index.md").read_text(encoding="utf-8"), r"打不开的链接[^#]*douyin \| https://www\.douyin\.com/article/7000000000000000001 \| 这是抖音的“文章”")
+
     def test_no_signature_or_sharer_reaches_the_disk_or_the_report(self):
         online(self, {"v.douyin.com": moved("https://www.iesdouyin.com/share/video/7000000000000000001/?sec_uid=SECRET"), "iesdouyin.com": douyin(), **DOUYIN_MEDIA})
         out = self.save("https://v.douyin.com/iABC/?token=SECRET", "https://www.douyin.com/user/SECRET?token=SECRET")

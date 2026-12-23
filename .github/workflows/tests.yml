@@ -25,10 +25,16 @@ jobs:
   favourites:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: npm install --no-save --ignore-scripts playwright@1.59.1
-      - run: npx playwright install --with-deps chromium-headless-shell
+      - run: npx playwright install --with-deps ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || matrix.browser }}
       - run: node --test tests/favorites.test.mjs
+        env:
+          BROWSER: ${{ matrix.browser }}

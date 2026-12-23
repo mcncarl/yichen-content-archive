@@ -16,22 +16,25 @@
 
    | 平台 | 打开 |
    | --- | --- |
-   | 抖音 | `https://www.douyin.com/user/self?showTab=favorite_collection` |
+   | 抖音 | `https://www.douyin.com/user/self?showTab=favorite_collection`，停在“视频”这一栏 |
    | 小红书 | `https://www.xiaohongshu.com/`，点“我”，再点“收藏”。网址里要有 `tab=fav` |
-   | X | `https://x.com/i/bookmarks` |
+   | X | `https://x.com/i/bookmarks`，会自动跳到“历史”页的“书签”栏。只要某个文件夹就先点开它 |
 
 2. 把 `SKILL_DIR/scripts/favorites.js` 的完整内容放到这个页面里运行。它马上返回，之后自己往下滚。有的工具只收函数，就把整段包进 `() => { … }`。
 3. 让这个标签页留在最前面，每隔 10 到 20 秒看一次 `window.__contentArchive.status` 和 `window.__contentArchive.count`。
+   `message` 里写“标签页在后台”就是停住了，切回去才会继续。页面自己显示加载出错时，它会歇几秒再点页面上的“重试”。
 4. 滚到底以后它还会再等半分钟左右，确认没有新的才算完。`status` 变成 `done` 就是滚到底了，浏览器会下载一个文件，例如 `抖音收藏-2026-12-23.txt`。工具拦了下载时，分段读 `window.__contentArchive.text()`，自己写成文件。
-5. 告诉用户条数。`expected` 是页面上写的总数，和 `count` 对不上时把两个数字都说出来。差的多半是已经失效的作品。
+5. 告诉用户条数。`expected` 是页面上写的总数，和 `count` 对不上时把两个数字都说出来。小红书的总数把看不到的笔记也算在内，实测写 49 条，能打开的只有 34 条。
 
-`status` 是 `error` 时看 `message`，通常是没有停在收藏页。`stopped` 表示提前停下，清单不完整，`message` 里写着原因：点了停止、页面被切走、页面加载出错，或者到了时间上限。
+`status` 是 `error` 时看 `message`，通常是没有停在收藏页。`stopped` 表示提前停下，清单不完整，`message` 里写着原因：点了停止、页面被切走、要求验证、连着五分钟加载不出来，或者到了时间上限。刷新页面再运行一次就行，会从头滚。
 
-默认最多滚 60 分钟，大约够 X 书签五千条。更多时先在页面里运行 `window.__contentArchiveOptions = {minutes: 180}`，再运行脚本。
+实测抖音 166 条约两分钟，X 385 条约八分钟。默认最多滚 60 分钟，X 书签超过两三千条时先在页面里运行 `window.__contentArchiveOptions = {minutes: 180}`，再运行脚本。
 
 页面中途跳出登录、滑块或“安全限制”时，停下来请用户自己处理，处理完再从第 1 步重来。不要替用户过验证，也不要换账号再试。
 
 脚本只滚动页面、收集链接。它不发送数据，不读取登录信息，也不改动收藏。
+
+不导出的：抖音的音乐、合集和短剧，小红书的专辑和文件。
 
 ## 手动导出
 
@@ -52,6 +55,8 @@
 ```bash
 python3 "SKILL_DIR/scripts/archive.py" save --from fieldtheory --preview
 ```
+
+它只增不减，在 X 上取消过的书签也还在里面。想和现在的书签一致，就用上面的收藏页导出。
 
 这里只读它的本机目录，不会替用户同步。要更新就请用户先运行 `ft sync`，它会读取浏览器里的 X 登录状态，由用户自己决定。
 

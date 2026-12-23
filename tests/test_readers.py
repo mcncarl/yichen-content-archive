@@ -46,6 +46,10 @@ class DouyinTests(ReaderCase):
     def test_deleted_blocked_and_changed_pages_are_told_apart(self):
         gone = router({"item_list": [], "filter_list": [{"aweme_id": "7000000000000000001", "filter_reason": "SYSTEM_ITEM_NOT_EXIST"}]})
         self.refuses(DOUYIN, {"iesdouyin.com": gone}, "not_found")
+        # A living article is filtered out as well, since the public page cannot show it. It must not pass for deleted.
+        article = router({"item_list": [], "filter_list": [{"aweme_id": "7000000000000000001", "filter_reason": "long_article_low_version"}]})
+        for link in (DOUYIN, DOUYIN.replace("video", "article")):
+            self.assertIn("文章", self.refuses(link, {"share/video/7000000000000000001": article}, "unsupported").message)
         self.refuses(DOUYIN, {"iesdouyin.com": page('<script src="https://lf-waf-js.example/obj/waf-jschallenge/out.js"></script>')}, "rate_limited")
         self.refuses(DOUYIN, {"iesdouyin.com": page("<html>something new</html>")}, "unexpected_response")
         self.refuses(DOUYIN, {"iesdouyin.com": douyin(number="7000000000000000002")}, "unexpected_response")
