@@ -149,7 +149,8 @@ def _defused(markdown: str) -> str:
     for line in markdown.splitlines():
         mark = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
         if inside is None and not mark:
-            line = re.sub(r"(\]\(|\]:)\s*(?!https?://)[a-zA-Z][\w+.-]*:[^)\s]*", r"\1", plain(line))
+            line = re.sub(r"(\]\(\s*)(?!https?://|#)[^)\s]+", r"\1", plain(line))
+            line = re.sub(r"^(\s{0,3}\[[^\]]+\]:)\s*(?!https?://)\S.*", r"\1", line)
         elif mark and (inside is None or (mark[1][0] == inside[0] and len(mark[1]) >= len(inside))):
             inside = mark[1] if inside is None else None
         lines.append(line)

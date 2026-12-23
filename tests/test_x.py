@@ -120,6 +120,14 @@ class XTests(unittest.TestCase):
         body = self.read(x_answer(x_status(article=essay))).body
         self.assertNotRegex(body, "<script|<iframe|javascript:|data:text")
         self.assertIn("[b](https://ok.example)\n```html\n<b>code</b>\n```", body)  # code is shown, never run
+        # A path without a host would point at the reader's own files.
+        raw = "![图一](figure-04.png) ![图二](../../../.ssh/id.png \"x\") [段落](#two) [e]: ../notes.md\n[f]: /etc/hosts\n[g]: https://ok.example\n然后](说明) 完"
+        essay = self.article([{"type": "atomic", "text": " ", "entityRanges": [{"key": "1", "offset": 0, "length": 1}]}], [("1", {"type": "MARKDOWN", "data": {"markdown": raw}})])
+        body = self.read(x_answer(x_status(article=essay))).body
+        self.assertNotRegex(body, r"figure-04|\.ssh|/etc/hosts")
+        self.assertIn("[g]: https://ok.example", body)
+        self.assertIn("图一", body)
+        self.assertIn("[段落](#two)", body)
 
     def test_refusals(self):
         cases = ((page("{}", status=404), "not_found"), (page("{}", status=401), "not_found"), (data({"code": 200, "status": {"type": "tombstone"}}), "not_found"), (page("", status=429), "rate_limited"),
