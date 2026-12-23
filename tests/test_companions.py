@@ -14,6 +14,7 @@ from content_archive import companions, tools
 from content_archive.files import SaveError
 
 from .test_readers import VTT
+from .test_save import any_douyin, works
 from .wire import DOUYIN, DOUYIN_MEDIA, X, ArchiveCase, clip, douyin, online, page, picture, x_answer, x_status
 
 ASR = """import json, os, pathlib, sys
@@ -102,6 +103,18 @@ class SpeechTests(SpeechCase):
         self.assertIn("yichen-asr", " ".join(out["next"]))
         self.install()  # installed later, the same command goes on
         self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "saved": 1})
+
+    def test_a_missing_engine_is_asked_once_per_run_and_never_ends_in_a_circle(self):
+        self.install(code=2, error={"category": "missing_dependency", "install_commands": ["uv tool install mlx-whisper"]})
+        online(self, any_douyin(9))
+        for _ in range(5):  # more often than any gap is tried
+            out = self.save(*works(9), "--transcribe", "whisper")
+            self.assertEqual(("again" in out, "接着转" in " ".join(out["next"])), (False, True))
+        self.assertEqual(len(self.calls()), 5)
+        out = self.save(*works(9), "--transcribe", "whisper", "--limit", "1")
+        self.assertEqual((out["counts"], "again" in out), ({"links": 9, "incomplete": 1, "existing": 8}, False))
+        self.install()
+        self.assertEqual(self.save(*works(9), "--transcribe", "whisper")["counts"], {"links": 9, "saved": 9})
 
     def test_a_refusal_before_the_start_costs_nothing_and_a_paid_failure_is_named(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})

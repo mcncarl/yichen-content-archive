@@ -222,13 +222,13 @@ def _advice(run: Run) -> Tuple[Optional[str], List[str]]:
         found.append("有视频超过大小上限，确定要存就加大 --max-video 再跑。")
     if any(gap.endswith("out_of_time") for gap in lacks):
         found.append("有视频在限定时间里没处理完。放到后台跑，并加上 --minutes 60。")
-    if any(row["status"] == "existing" and row.get("missing") for row in run.rows):
+    if any(row["status"] == "existing" and not run.down and row.get("missing") for row in run.rows):
         found.append("有以前存的还缺图片、视频或文字稿，已经试过几次。想再试就加 --retry。")
     if any(row.get("earlier_text") for row in run.rows):
         found.append("有作者改过文字。你当初存的那一版留在同一个文件夹里，搜索时也会找到，文件名见 items 里的 earlier_text。")
-    if any(row.get("install") for row in run.rows):
-        found.append("转文字需要先装好 yichen-asr 或它的依赖，安装命令见 items 里的 install。")
-    elif any(gap in {"transcript:missing_dependency", "transcript:missing_credential"} for gap in lacks):
+    if run.down and run.down.details.get("install"):
+        found.append("转文字要先装好 yichen-asr 或它的依赖，安装命令见 items 里的 install。装好以后用同样的命令，会接着转。")
+    elif run.down:
         found.append("转文字的引擎还没有配好，先看 yichen-asr 的说明。本机免费的是 --transcribe whisper。")
     if any(row.get("paid_engine_used") for row in run.rows):
         found.append("这次用了 StepFun，费用记在你自己的账号上，这里看不到金额。")

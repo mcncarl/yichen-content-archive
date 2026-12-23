@@ -34,8 +34,9 @@ SPARE = 1024 ** 3  # bytes that stay free on the disk
 # Reasons that will not change by asking again. Such links are remembered and skipped.
 FINAL = frozenset({"not_found", "target_mismatch", "deleted_or_unavailable", "link_invalid_or_expired", "account_migrated"})
 # Gaps that another run may fill. The attempts are counted.
-OPEN = TRANSIENT | {"rate_limited", "login_required", "write_failed", "interrupted", "http_error", "host_not_allowed",
-                    "out_of_time", "companion_missing", "missing_dependency", "tool_unavailable"}
+OPEN = TRANSIENT | {"rate_limited", "login_required", "write_failed", "interrupted", "http_error", "host_not_allowed", "out_of_time"}
+# The transcription is not set up. Every later run looks again, but only the user can change it.
+SETUP = frozenset({"companion_missing", "missing_dependency", "missing_credential", "tool_unavailable"})
 SOURCES = {"captions": "平台字幕", "whisper": "本地 Whisper", "stepfun": "StepFun"}
 MANDARIN = frozenset({"douyin", "kuaishou", "xiaohongshu", "weibo", "wechat"})
 HEADING = "\n\n## 文字稿\n\n来源："
@@ -95,7 +96,7 @@ def wordless(facts: Dict[str, Any], wish: Wish) -> bool:
     reason = gap.get("reason")
     if reason == "no_speech":  # an answer, not a failure. Only another engine may see it differently
         return wish.again and gap.get("engine") != wish.engine
-    return (not reason or wish.again or (reason in OPEN and facts.get("tries", 0) < TRIES)
+    return (not reason or wish.again or reason in SETUP or (reason in OPEN and facts.get("tries", 0) < TRIES)
             or (reason == "video_too_large" and wish.megabytes > gap.get("megabytes", wish.megabytes))
             or (reason == "out_of_time" and wish.minutes > gap.get("minutes", wish.minutes)))
 
@@ -165,7 +166,7 @@ def _paragraphs(title: Optional[str], body: str) -> List[str]:
 
 
 def store(library: Library, session: Session, platform: str, post: Post, keys: List[str], folder: Optional[str],
-          wish: Wish, deadline: float) -> Tuple[str, Dict[str, Any]]:
+          wish: Wish, deadline: float, down: Optional[SaveError] = None) -> Tuple[str, Dict[str, Any]]:
     """Write one work and return (folder, remarks). The text is on disk before the first download starts."""
     reader, remarks = READERS[platform], {}
     old = library.items[folder] if folder else {}
@@ -224,17 +225,20 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
         write()
     if listen:
         remarks.update(speak(library, folder, wish, deadline, lambda row, spare: media.save_video(
-            session, reader, mirrors(post.videos[row["index"] - 1]), spare / f"video-{row['index']}.mp4", wish.megabytes, deadline)))
+            session, reader, mirrors(post.videos[row["index"] - 1]), spare / f"video-{row['index']}.mp4", wish.megabytes, deadline), down))
     _finish(library, folder, before)
     return folder, remarks
 
 
-def speak(library: Library, folder: str, wish: Wish, deadline: float,
-          fetch: Optional[Callable[[Dict[str, Any], Path], Path]] = None) -> Dict[str, Any]:
-    """Add the words of every video of a stored work. A video that is not kept is fetched for the moment only."""
+def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Optional[Callable[[Dict[str, Any], Path], Path]] = None,
+          down: Optional[SaveError] = None) -> Dict[str, Any]:
+    """Add the words of every video of a stored work. A video that is not kept is fetched for the moment only. down is what
+    an earlier work of this run has already found out about a transcription that is not set up."""
     facts, place, engine = {**library.items[folder], "run": library.run}, library.root / folder, wish.engine or ""
     texts, record, failed, earlier = [], {}, None, facts.get("transcript")
     try:
+        if down:
+            raise down
         if companions.find_asr() is None:  # before anything is downloaded for it
             raise SaveError("companion_missing", "转文字要用 yichen-asr，还没有安装。", install=companions.ASR_INSTALL)
         # A paid engine that is cut off may have been paid for. Only the user decides about a second time.
@@ -280,7 +284,7 @@ def _finish(library: Library, folder: str, before: int) -> None:
     nothing is missing or something new arrived."""
     facts = {**library.items[folder]}
     facts["content_sha256"] = (facts.get("content_sha256") or [])[:1]
-    if not facts["missing"] or _count(facts) > before:
+    if _count(facts) > before or not [gap for gap in facts["missing"] if gap.partition("transcript:")[2] not in SETUP]:
         facts.pop("tries", None)
     library.write(folder, facts)
 
@@ -391,6 +395,7 @@ class Run:
         self.asked: Set[str] = set()  # platforms that got a request
         self.good: Set[str] = set()  # and gave something
         self.walls: List[Tuple[Work, Dict[str, Any], SaveError]] = []
+        self.down: Optional[SaveError] = None  # why nothing can be transcribed in this run
         self.worked = 0
         self.stopped: Optional[str] = None
 
@@ -464,6 +469,9 @@ class Run:
         folder = library.find(work.key)
         wish = self._wish_for(work, folder)
         speech = bool(folder) and needed(library.items[folder or ""], wish) == "speech"
+        if folder and speech and self.down:
+            self._existing(folder, work.key, row)
+            return
         if not speech and self._asleep(work.platform):
             row.update(status="remaining", reason="resting")
             return
@@ -510,7 +518,7 @@ class Run:
         post = retry(lambda: reader.read(target, session))
         self._went_well(platform)
         folder, keys = self._place(platform, post, folder, [target.key, f"{platform}:{post.id}", work.key])
-        folder, remarks = store(library, session, platform, post, keys, folder, wish, self.deadline)
+        folder, remarks = store(library, session, platform, post, keys, folder, wish, self.deadline, self.down)
         for key in keys:
             library.unavailable.pop(key, None)
             library.stumbled.pop(key, None)
@@ -541,6 +549,9 @@ class Run:
 
     def _done(self, folder: str, remarks: Dict[str, Any], row: Dict[str, Any]) -> None:
         facts = self.library.items[folder]
+        reason = (facts.get("transcript_gap") or {}).get("reason")
+        if reason in SETUP and not self.down:
+            self.down = SaveError(reason, "转文字的工具没有准备好。", **({"install": remarks["install"]} if remarks.get("install") else {}))
         row.update(status="incomplete" if facts["missing"] else "saved", title=facts.get("title"), path=folder,
                    **{name: facts[name] for name in ("missing", "limits") if facts.get(name)}, **remarks)
 
@@ -603,7 +614,7 @@ class Run:
 
     def fillable(self) -> int:
         """How many works of this run have gaps that the next run would fill by itself."""
-        wish = self.wish._replace(again=False)
+        wish = self.wish._replace(again=False, **({"engine": None} if self.down else {}))
         return sum(row.get("status") == "incomplete" and needed(self.library.items[row["path"]], wish) is not None for row in self.rows)
 
     def _close(self) -> None:
