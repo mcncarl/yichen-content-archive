@@ -263,7 +263,7 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
         videos.extend(clips)
         covers.extend(stills)
     body = joined([(f"https://x.com/{handle or 'i'}/status/{row['id']}", _single(row, problems)) for row in chain])
-    images = list(dict.fromkeys(re.findall(r"!\[[^\]]*\]\((https://pbs\.twimg\.com/[^)\s]+)\)", body)))
+    images = list(dict.fromkeys(re.findall(r"!\[[^\]\n]{0,300}\]\((https://pbs\.twimg\.com/[^)\s]+)\)", body)))
     article = isinstance(status.get("article"), dict)
     return Post(
         id=number, url=f"https://x.com/{handle or 'i'}/status/{number}", body=body, images=images, videos=videos,

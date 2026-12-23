@@ -52,6 +52,8 @@ MIN_BODY_TEXT_CHARS = 30
 
 MAX_SIGNAL_CHARS = 50000
 
+MAX_DEPTH = 1000  # real articles nest a few dozen elements
+
 SHORT_PATH_RE = re.compile(r"/s/(?P<id>[A-Za-z0-9_-]{8,64})/?")
 
 LOCATOR_VALIDATORS = {
@@ -483,6 +485,8 @@ class MarkdownBuilder:
             or _hidden(attr_map)
             or (tag == "ul" and "code-snippet__line-index" in attr_map.get("class", ""))
         )
+        if len(self.stack) >= MAX_DEPTH:
+            raise SaveError("parse_failed", REASONS["parse_failed"])
         frame = _Frame(tag, skip=skip)
         self.stack.append(frame)
         self.svg_depth += tag == "svg"

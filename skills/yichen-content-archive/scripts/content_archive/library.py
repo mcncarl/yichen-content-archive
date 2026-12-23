@@ -204,7 +204,7 @@ def look(library: Library, words: List[str], platform: Optional[str] = None, col
 
 def _snippets(text: str, words: List[str], around: int = 60) -> List[str]:
     """Up to three places where the words stand."""
-    flat = re.sub(r"\s+", " ", re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text))
+    flat = re.sub(r"\s+", " ", re.sub(r"!?\[([^\]\n]{0,300})\]\([^)\n]{0,2000}\)", r"\1", text))
     folded, found, reach = flat.casefold(), [], -1
     for word in words:
         at = folded.find(word)

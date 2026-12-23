@@ -566,6 +566,9 @@ class ReadTests(unittest.TestCase):
         self.assertEqual((page.audios, page.problems), (["第一期音频"], ["audio_not_saved", "svg_text_skipped"]))
         self.assertIn("[音频：第一期音频，未下载]", page.markdown)
 
+    def test_absurd_nesting_is_refused_quickly(self):
+        self.assertEqual(self.fails(html_page(article_html(body="<div>" * 50000 + FILLER))).code, "parse_failed")
+
     def test_foreign_text_never_becomes_live_html(self):
         tag = "<img src=https://evil.example/t.png>"
         body = f"<p>{FILLER}</p><p><code>`` {tag.replace('<', '&lt;')} ``</code></p>"

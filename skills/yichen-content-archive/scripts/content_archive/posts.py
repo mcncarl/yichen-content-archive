@@ -90,7 +90,7 @@ def stamp(value: Any) -> Optional[str]:
 def headline(text: Optional[str], chars: int = 60) -> Optional[str]:
     """A short name for a work without a title. Links, thread counters and topic marks at the end carry little."""
     for line in (text or "").splitlines():
-        line = re.sub(r"!?\[[^\]]*\]\([^)]*\)|https?://\S+", "", line).strip(" >-")
+        line = re.sub(r"!?\[[^\]]*\]\([^)]*\)|https?://\S+", "", line[:500]).strip(" >-")
         if not re.search(r"\w", line) or re.fullmatch(r"\(?\d+\s*/\s*\d*\)?", line):
             continue
         short = re.sub(r"(?:\s*[#@][^\s#@]+)+\s*$", "", line).strip()
@@ -150,11 +150,14 @@ def assigned(page: str, name: str) -> Any:
 def embedded(page: str) -> List[Any]:
     """Every JSON object the page carries in a script element."""
     found = []
-    for source in re.findall(r'<script[^>]+type=["\']application/json["\'][^>]*>(.*?)</script>', page, re.I | re.S):
-        try:
-            found.append(json.loads(source))
-        except ValueError:
-            continue
+    for piece in page.split("<script")[1:]:
+        head, _, rest = piece.partition(">")
+        source, closed, _ = rest.partition("</script>")
+        if closed and "application/json" in head:
+            try:
+                found.append(json.loads(source))
+            except ValueError:
+                continue
     return found
 
 

@@ -4,7 +4,7 @@ import unittest
 
 from content_archive.files import SaveError
 from content_archive.net import Session
-from content_archive.posts import assigned, clean, count, headline, spoken, stamp
+from content_archive.posts import assigned, clean, count, embedded, headline, spoken, stamp
 from content_archive.readers import READERS, identify
 
 from .wire import DOUYIN, Answer, data, douyin, moved, online, page, router
@@ -264,6 +264,10 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([count(v) for v in (0, "1,234", "1.2万", "10万+", "", None, True, float("nan"), -1, "很多")], [0, 1234, "1.2万", "10万+", None, None, None, None, None, None])
         self.assertEqual([stamp(v) for v in (1766000000, "1766000000", 1766000000123, "Tue Dec 23 14:10:10 +0800 2026", 0, "yesterday", None, 10 ** 30)],
                          ["2025-12-17T19:33:20Z"] * 3 + ["2026-12-23T06:10:10Z"] + [None] * 4)
+
+    def test_embedded_json_among_broken_scripts(self):
+        self.assertEqual(embedded('<script type="application/json" data-sjs>{"a":1}</script><script>{"b":2}</script><script type="application/json">{bad</script>'
+                                  + '<script type="application/json">' * 50000), [{"a": 1}])
 
     def test_script_state_with_values_json_does_not_know(self):
         text = '<script>window.S = {"a":undefined,"b":"undefined, \\"x\\"","c":new Set([1,2]),"d":new Map()};var z={}</script>'
