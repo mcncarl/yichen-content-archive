@@ -93,11 +93,18 @@ class XTests(unittest.TestCase):
         self.assertIn("可读", post.body)
         self.assertEqual(post.notes, ["article:block:poll", "article:block_invalid", "article:embed:None"])
         self.assertEqual(self.read(x_answer(x_status(article={"title": "空", "content": None}))).notes, ["article:body_missing"])
-        # An element that holds nothing shows nothing on the page either.
-        essay = self.article([{"text": "可读"}, {"type": "atomic", "text": "", "entityRanges": [], "data": {}}, {"type": "atomic", "text": "字", "entityRanges": []}])
-        self.assertEqual(self.read(x_answer(x_status(article=essay))).notes, ["article:embed:None"])
-        essay["content"]["blocks"].pop()
-        self.assertEqual(self.read(x_answer(x_status(article=essay))).notes, [])
+
+    def test_less_common_elements_seen_in_real_articles(self):
+        def at(key, length=1):
+            return [{"key": key, "offset": 0, "length": length}]
+        essay = self.article(
+            [{"text": "可读"}, {"type": "atomic", "text": "", "entityRanges": [], "data": {}}, {"type": "atomic", "text": "🏅8,849", "entityRanges": at("1")},
+             {"type": "atomic", "text": " ", "entityRanges": at("2")}, {"text": "help@example.com", "entityRanges": at("3", 16)}, {"type": "atomic", "text": " ", "entityRanges": at("4")}],
+            [("1", {"type": "TWEMOJI", "data": {"url": "https://abs.twimg.com/emoji/v2/svg/1f3c5.svg"}}), ("2", {"type": "LINK", "data": {"url": "https://example.com/bot"}}),
+             ("3", {"type": "LINK", "data": {"url": "mailto:help@example.com"}}), ("4", {"type": "LINK", "data": {"url": "javascript:alert(1)"}})])
+        post = self.read(x_answer(x_status(article=essay)))
+        self.assertEqual(post.body.split("\n\n"), ["可读", "🏅8,849", "[https://example.com/bot](https://example.com/bot)", "help@example.com"])
+        self.assertEqual(post.notes, ["article:embed:LINK"])  # the last one, which leads to no page
 
     def test_foreign_text_never_becomes_live_html(self):
         shown = TAG.replace("<", "&lt;")

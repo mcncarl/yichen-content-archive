@@ -77,10 +77,10 @@ def _inline(block: Dict[str, Any], entities: Dict[str, Any], problems: List[str]
     for value in block.get("entityRanges") or []:
         entity = entities.get(str(value.get("key"))) if isinstance(value, dict) else None
         kind = entity.get("type") if isinstance(entity, dict) else None
-        if kind in _HARMLESS:
-            continue
         where, data = _range(value, table), (entity or {}).get("data")
         url = _text(data.get("url")) if isinstance(data, dict) else None
+        if kind in _HARMLESS or (url or "").lower().startswith("mailto:"):  # the text says it all
+            continue
         url = url if url and re.match(r"https?://", url, re.I) else None
         if kind != "LINK" or not url or not where or any(s < where[1] and where[0] < e for s, e, _, _ in spans):
             problems.append("link_unreadable" if kind in (None, "LINK") else "inline_entity:" + str(kind)[:30])
@@ -178,12 +178,17 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tu
             parts.append(f"[嵌入的帖子](https://x.com/i/status/{data['tweetId']})")
         elif kind == "DIVIDER":
             parts.append("---")
+        elif kind == "LINK" and re.match(r"https?://", _text(data.get("url")) or "", re.I):
+            url = _text(data["url"]).replace(" ", "%20").replace(")", "%29")
+            parts.append(f"[{plain(url)}]({url})")
+        elif kind in _HARMLESS:
+            pass
         elif kind == "MARKDOWN" and _text(data.get("markdown")):
             parts.append(_defused(data["markdown"].strip()))
         else:
             problems.append("embed:" + str(kind)[:30])
-    if not parts and not block.get("entityRanges") and _text(block.get("text")):  # an empty element shows nothing on X either
-        problems.append("embed:None")
+    if not parts and _text(block.get("text")):
+        parts.append(plain(_text(block["text"])))
     return "\n\n".join(parts)
 
 
