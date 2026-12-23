@@ -75,6 +75,7 @@ class LineTests(unittest.TestCase):
     def setUp(self):
         self.seen = seen = []  # (number of the connection, path, headers)
         self.lines = lines = []
+        self.kinds = kinds = []
         asleep = threading.Event()
         self.addCleanup(asleep.set)
 
@@ -88,6 +89,7 @@ class LineTests(unittest.TestCase):
 
             def do_GET(self):
                 seen.append((self.number, self.path, dict(self.headers)))
+                kinds.append(self.headers.get_all("Content-Type"))
                 body = b"x" * int(self.path.rpartition("=")[2] or 5) if "size=" in self.path else b"hello"
                 self.send_response(302 if self.path == "/moved" else 200)
                 self.send_header("Content-Length", str(len(body)))
@@ -172,8 +174,10 @@ class LineTests(unittest.TestCase):
         self.session.get("https://b.example/page")
         self.assertEqual([headers.get("Cookie") for _, _, headers in self.seen], [None, "SUB=me", None])
         self.session.get("https://a.example/form", data=b"a=1")
-        self.assertEqual((self.seen[-1][2]["Content-Type"], self.seen[-1][2]["Content-Length"]), ("application/x-www-form-urlencoded", "3"))
+        self.assertEqual(self.seen[-1][2]["Content-Length"], "3")
         self.assertEqual(self.numbers(), [1, 1, 2, 3])
+        self.session.get("https://a.example/json", {"Content-Type": "application/json"}, data=b"{}")
+        self.assertEqual(self.kinds[-2:], [["application/x-www-form-urlencoded"], ["application/json"]])  # never both at once
 
 
 class ProxyTests(unittest.TestCase):

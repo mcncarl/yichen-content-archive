@@ -181,8 +181,9 @@ class Session:
         """
         request = urllib.request.Request(url, headers=headers, data=data)
         self._jar.add_cookie_header(request)
-        fields = {**({"Content-Type": "application/x-www-form-urlencoded"} if data is not None else {}), **dict(request.header_items())}
-        host = request.host
+        if data is not None and not request.has_header("Content-type"):  # the spelling urllib gives every header
+            request.add_header("Content-type", "application/x-www-form-urlencoded")
+        host, fields = request.host, dict(request.header_items())
         line = self._waiting(host) if data is None else None
         while True:
             used, line = line is not None, line or self._connect(host, timeout)
