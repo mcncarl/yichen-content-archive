@@ -40,7 +40,7 @@ def read(work: Any, session: Any) -> Post:
     page = session.get(API + work.id, {"Accept": "application/json"}, hosts=READER)
     payload = page.json()
     status = dig(payload, "status")
-    if page.status in {404, 410} or dig(status, "type") == "tombstone":
+    if page.status in {401, 404, 410} or dig(status, "type") == "tombstone":
         raise SaveError("not_found", "这条 X 帖子已删除、被保护或不公开。")
     if page.status == 429:
         raise SaveError("rate_limited", "读取 X 的公共接口限流了，过一会儿再试。", http_status=429)
@@ -82,6 +82,7 @@ def _inline(block: Dict[str, Any], entities: Dict[str, Any], problems: List[str]
             continue
         where, data = _range(value, table), (entity or {}).get("data")
         url = _text(data.get("url")) if isinstance(data, dict) else None
+        url = url if url and re.match(r"https?://", url, re.I) else None
         if kind != "LINK" or not url or not where or any(s < where[1] and where[0] < e for s, e, _, _ in spans):
             problems.append("link_unreadable" if kind in (None, "LINK") else "inline_entity:" + str(kind)[:30])
             continue
@@ -130,6 +131,19 @@ def _media(article: Dict[str, Any]) -> Dict[str, str]:
     return found
 
 
+def _defused(markdown: str) -> str:
+    """Markdown a stranger wrote. Outside code it loses HTML, and links that lead to anything but a web page."""
+    lines, inside = [], None
+    for line in markdown.splitlines():
+        mark = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
+        if inside is None and not mark:
+            line = re.sub(r"(\]\(|\]:)\s*(?!https?://)[a-zA-Z][\w+.-]*:[^)\s]*", r"\1", plain(line))
+        elif mark and (inside is None or (mark[1][0] == inside[0] and len(mark[1]) >= len(inside))):
+            inside = mark[1] if inside is None else None
+        lines.append(line)
+    return "\n".join(lines) + (f"\n{inside}" if inside else "")
+
+
 def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, str], problems: List[str]) -> str:
     parts = []
     for value in block.get("entityRanges") or []:
@@ -148,7 +162,7 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, st
         elif kind == "DIVIDER":
             parts.append("---")
         elif kind == "MARKDOWN" and _text(data.get("markdown")):
-            parts.append(data["markdown"].strip())
+            parts.append(_defused(data["markdown"].strip()))
         else:
             problems.append("embed:" + str(kind)[:30])
     if not parts and not block.get("entityRanges"):
@@ -258,7 +272,7 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
     if number not in {str(row["id"]) for row in chain} or len(chain) < 2:
         chain = [status]
     videos, covers = [], []
-    for row in chain:
+    for row in [post for own in chain for post in (own, own.get("quote")) if isinstance(post, dict)]:  # quoted posts included
         clips, stills = _videos(row)
         videos.extend(clips)
         covers.extend(stills)
@@ -271,6 +285,6 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
         title=clean(dig(status, "article", "title")) if article else None, author=clean(dig(status, "author", "name")),
         handle=handle, published_at=stamp(status.get("created_timestamp")), cover=covers[0] if covers else None,
         notes=["article:" + problem for problem in sorted(set(problems))],
-        aliases=[str(row["id"]) for row in chain if str(row["id"]) != number],
+        posts=[str(row["id"]) for row in chain] if len(chain) > 1 else [],
         metrics=counts(views=status.get("views"), likes=status.get("likes"), comments=status.get("replies"),
                        shares=status.get("reposts"), bookmarks=status.get("bookmarks")))

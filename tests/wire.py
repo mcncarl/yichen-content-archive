@@ -5,12 +5,12 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
-from content_archive import cli, net
+from content_archive import cli, net, save
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 MP4 = b"\x00\x00\x00\x18ftypmp42" + b"1" * 4096
@@ -116,8 +116,25 @@ class ArchiveCase(unittest.TestCase):
         self.assertEqual(result, code, out.getvalue())
         return json.loads(out.getvalue())
 
+    def run_cli_any(self, *argv):
+        """The report, whatever the exit code."""
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            cli.main([*argv, "--library", str(self.library)])
+        return json.loads(out.getvalue())
+
     def save(self, *argv, code=0):
         return self.run_cli("save", *argv, code=code)
+
+    @contextmanager
+    def minutes_later(self, minutes):
+        """Let the clock that rests are measured with run ahead."""
+        real = save.now
+
+        def shifted(later=save.timedelta()):
+            return real(later + save.timedelta(minutes=minutes))
+        with patch.object(save, "now", shifted), patch.object(cli, "now", shifted):
+            yield
 
     def item(self, row):
         """(text, metadata) of a reported row."""

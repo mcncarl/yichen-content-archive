@@ -24,8 +24,8 @@ NOT_A_WORK = {
     "bilibili": "B 站只支持视频链接，专栏、动态和番剧不行。",
     "weibo": "微博只支持单条微博的链接，头条文章和视频频道页不行。",
 }
-# Links often stand right before Chinese punctuation or inside brackets of a share text.
-LINK = re.compile(r"https?://[^\s<>\"'`，。；：、！？（）《》「」『』【】“”‘’…]+", re.I)
+# Links often stand right before Chinese words or inside brackets of a share text. None of these platforms needs more than ASCII.
+LINK = re.compile(r"(?i:https?)://[^\s<>\"'`\u0080-\U0010ffff]+")
 
 
 def _belongs(host: str, suffixes: Tuple[str, ...]) -> bool:
@@ -45,9 +45,9 @@ def identify(url: str) -> Work:
         if allowed(url, reader.HOSTS) is None:
             raise SaveError("invalid_url", "这个链接看不懂。")
         if host in reader.SHORT:
-            code = parts.path.strip("/")
-            if re.fullmatch(r"[\w-]+(?:/[\w-]+)?", code):
-                return Work(platform, "", f"https://{host}/{code}" + ("/" if platform == "douyin" else ""))
+            code = re.match(r"/((?:[a-z]/)?[A-Za-z0-9_-]+)", parts.path)
+            if code:
+                return Work(platform, "", f"https://{host}/{code[1]}" + ("/" if platform == "douyin" else ""))
         else:
             query = {name: values[0] for name, values in urllib.parse.parse_qs(parts.query).items()}
             found = reader.match(parts, query)
@@ -81,8 +81,16 @@ def follow(work: Work, session: Session) -> Work:
     raise SaveError("unexpected_redirect", "短链接跳转次数太多，已停下。")
 
 
-def read_links(text: str) -> List[str]:
-    """Every link in reading order. Lines that start with # are comments, repeated links are dropped."""
-    found = [link.rstrip(".,;:!?)]}") for line in text.splitlines() if not line.lstrip().startswith("#")
-             for link in LINK.findall(line)]
-    return list(dict.fromkeys(found))
+def read_links(text: str) -> Tuple[List[str], int]:
+    """(every link in reading order without repetitions, number of links in comments).
+
+    A comment starts with # and a space. A share text may well start with #topic.
+    """
+    found, commented = [], 0
+    for line in text.splitlines():
+        links = [link.rstrip(".,;:!?)]}") for link in LINK.findall(line)]
+        if re.match(r"\s*#(?:\s|$)", line):
+            commented += len(links)
+        else:
+            found += links
+    return list(dict.fromkeys(found)), commented

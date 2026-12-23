@@ -19,7 +19,7 @@ def fetch(work, session, name):
     data = embedded(page.text())
     found = list(search(data, lambda d: d.get("code") == work.id and any(k in d for k in keys)))
     if not found:
-        raise SaveError("not_found", f"{name} 没有公开这条内容，可能已删除、不公开，或这次没有放行。")
+        raise SaveError("not_available", f"{name} 没有给出这条内容，可能已删除、不公开，也可能是暂时没有放行。")
     return max(found, key=lambda row: sum(row.get(key) is not None for key in keys)), data
 
 
@@ -45,6 +45,8 @@ def text(row):
 
 def post(work, row, url, **changes):
     images, videos, covers = media(row)
+    if not (text(row) or images or videos):
+        raise SaveError("not_available", "页面只给出了作者，没有给出内容。")
     fields = dict(
         id=work.id, url=url, kind="video" if videos else "images" if images else "post", body=text(row) or "",
         author=clean(dig(row, "user", "full_name")) or clean(dig(row, "user", "username")),

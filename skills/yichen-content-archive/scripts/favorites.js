@@ -7,10 +7,10 @@
      status  running / done / stopped / error
      count   已收集的条数          expected  页面上写的总数（有的页面不写）
      text()  链接清单              stop()    提前结束        download()  保存成文件
-   选项放在 window.__contentArchiveOptions：{download: false, minutes: 20, anyPage: false} */
+   选项放在 window.__contentArchiveOptions：{download: false, minutes: 60, anyPage: false} */
 (() => {
   "use strict";
-  const options = {download: true, minutes: 20, anyPage: false, settle: 1500, ...window.__contentArchiveOptions};
+  const options = {download: true, minutes: 60, anyPage: false, settle: 1500, ...window.__contentArchiveOptions};
 
   const SITES = {
     douyin: {
@@ -115,27 +115,44 @@
   const show = (text) => { badge.textContent = text; };
 
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // A slow next page looks like the end of the list. Only after about half a minute without anything new is it one.
+  const PATIENCE = 8;
   async function run() {
-    const end = Date.now() + options.minutes * 60000;
+    const end = Date.now() + options.minutes * 60000, place = location.pathname;
+    let why = "";
     document.body.append(badge);
     let list = scroller(collect());
     list.scrollTop = 0;
     await wait(options.settle);
-    for (let quiet = 0; state.status === "running" && quiet < 5;) {
+    for (let quiet = 0; state.status === "running" && quiet < PATIENCE;) {
+      if (location.pathname !== place) {  // links of another page are none of the user's favourites
+        state.stop();
+        why = "页面被切走了，";
+        break;
+      }
       const before = found.size, height = list.scrollHeight;
       const first = collect();
       if (first && !list.contains(first)) list = scroller(first);
       show(`内容归档：已收集 ${found.size} 条，点这里停止`);
       const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
+      if (bottom && quiet) list.scrollTop -= Math.min(300, list.clientHeight / 2);  // some lists only load on a new arrival at the end
+      await wait(bottom ? options.settle * (1 + quiet / 2) : options.pause || site.pause);
       list.scrollTop += Math.max(200, list.clientHeight * 0.7);
-      await wait(bottom ? options.settle : options.pause || site.pause);
-      collect();
+      await wait(bottom ? options.settle / 3 : 0);
+      if (location.pathname === place) collect();
       quiet = bottom && found.size === before && list.scrollHeight === height ? quiet + 1 : 0;
-      if (Date.now() > end) state.stop();
+      if (Date.now() > end) {
+        state.stop();
+        why = `到了 ${options.minutes} 分钟的上限，`;
+      }
+    }
+    if (state.status === "running" && /出错了|加载失败|点击重试|Something went wrong|Try reloading/i.test((list.innerText || "").slice(-300))) {
+      state.status = "stopped";
+      why = "页面底部显示加载出错，刷新后再运行一次，";
     }
     if (state.status === "running") state.status = "done";
     const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";
-    state.message = found.size ? `${state.status === "done" ? "已滚到底" : "提前停下"}，共 ${found.size} 条${all}` : "没有找到作品，请确认已经登录、收藏已经显示出来";
+    state.message = found.size ? `${state.status === "done" ? "已滚到底" : why + "清单不完整"}，共 ${found.size} 条${all}` : "没有找到作品，请确认已经登录、收藏已经显示出来";
     show(`内容归档：${state.message}`);
     console.info("[内容归档] " + state.message);
     if (options.download && found.size) state.download();

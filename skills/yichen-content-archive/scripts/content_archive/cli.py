@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import re
 import shutil
@@ -15,9 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import __version__, companions
 from .files import SaveError, replace_json
 from .library import Library, default_root, look
-from .net import recorded
+from .net import TRANSIENT, recorded
 from .readers import READERS, identify, read_links, ready
-from .save import Run, Wish, needed, now, settled
+from .save import ROUNDS, Run, Wish, needed, now, settled
 from .tools import stop_signals
 
 MAX_FILE = 8 * 1024 * 1024
@@ -57,9 +58,9 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
-def _input(args: argparse.Namespace) -> Tuple[List[str], Optional[str]]:
-    """(links in order, name of the collection)."""
-    links, name = list(args.links), args.collection
+def _input(args: argparse.Namespace) -> Tuple[List[str], Optional[str], int]:
+    """(links in order, name of the collection, links that stand in comment lines and are left out)."""
+    links, name, commented = list(args.links), args.collection, 0
     for link in links:
         if not re.match(r"https?://", link, re.I):
             raise SaveError("invalid_url", "链接要以 http:// 或 https:// 开头。")
@@ -77,7 +78,7 @@ def _input(args: argparse.Namespace) -> Tuple[List[str], Optional[str]]:
             raise SaveError("no_link_file", "链接文件要是 UTF-8 文本。") from None
         if len(raw) > MAX_FILE:
             raise SaveError("no_link_file", "链接文件太大，请分成几份。")
-        found = read_links(text)
+        found, commented = read_links(text)
         if not found:
             raise SaveError("no_links", "文件里没有找到链接。")
         links += found
@@ -85,7 +86,7 @@ def _input(args: argparse.Namespace) -> Tuple[List[str], Optional[str]]:
         name = name or (header[1] if header else None)
     if not links:
         raise SaveError("no_links", "给一个链接，或者用 --from 指定链接文件。")
-    return links, name
+    return links, name, commented
 
 
 def _library(args: argparse.Namespace, create: bool = False) -> Library:
@@ -142,20 +143,22 @@ def _preview(args: argparse.Namespace, links: List[str], wish: Wish) -> Dict[str
 def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
     if args.limit < 1 or args.max_video < 1 or not args.minutes > 0:
         raise SaveError("invalid_option", "--limit、--max-video 和 --minutes 都要大于 0。")
-    links, name = _input(args)
-    wish = Wish(args.media, args.transcribe, args.max_video, args.retry, name)
+    links, name, commented = _input(args)
+    wish = Wish(args.media, args.transcribe, args.max_video, args.minutes, args.retry, name)
     if args.preview:
         return 0, _preview(args, links, wish)
     library = _library(args, create=True)
-    run = Run(library, wish, args.limit, args.minutes)
+    run = Run(library, wish, args.limit)
     with library.locked(), stop_signals():
         library.scan()  # another run may have finished in between
+        library.prepare()
         started = datetime.now()
         try:
             run.go(links)
         finally:
             counts = dict(Counter(row.get("status", "interrupted") for row in run.rows))
             library.publish()
+            library.prepare()  # the user may have cleared these folders away meanwhile
             record = library.root / "runs" / f"{started:%Y%m%d-%H%M%S-%f}.json"
             replace_json(record, {"schema": "content-archive/run/1", "version": __version__, "finished_at": now(), "media": wish.media,
                                   "collection": name, "counts": {"links": len(links), **counts}, "items": run.rows})
@@ -166,6 +169,11 @@ def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
                            "record": str(record.relative_to(library.root))}
     if len(changed) > SHOWN:
         out["more_items_in_record"] = len(changed) - SHOWN
+    lacking = sum(row["status"] == "existing" and bool(row.get("missing")) for row in run.rows)
+    if lacking:
+        out["existing_but_incomplete"] = lacking
+    if commented:
+        out["links_in_comments"] = commented
     if name:
         out["collection"] = name
     out["again"], out["next"] = _advice(run, counts)
@@ -174,27 +182,45 @@ def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
 
 def _advice(run: Run, counts: Dict[str, int]) -> Tuple[Optional[str], List[str]]:
     """("now", "later" or None for running the same command again, sentences for the user). Nothing happens by itself."""
-    found, again = [], None
+    found, again, changed = [], None, False
     waiting = sum(row["status"] == "remaining" and not row.get("reason") for row in run.rows)
     if run.stopped == "disk_low":
-        found.append("磁盘快满了。换一个有空间的位置，或加 --media images 只存文字和图片。")
+        found.append("磁盘剩余不到 1 GB，先停下了。腾出空间，或用 --library 换一个位置。")
     elif waiting:
         again = "now"
         found.append(f"还有 {waiting} 条没轮到，现在用同样的命令再跑一次，会接着存。")
-    for platform, until in sorted(run.library.resting.items()):
-        count = sum(row.get("platform") == platform and row["status"] in {"remaining", "failed"} and bool(row.get("reason")) for row in run.rows)
-        if count and platform in run.changed:
-            found.append(f"{READERS[platform].NAME}的页面可能改版了，还有 {count} 条没存成。先更新这个 Skill 再试，反复重跑没有用。")
-        elif count and until > now():
+    for platform, count in sorted(run.unsettled().items()):
+        name, rest = READERS[platform].NAME, run.library.resting.get(platform)
+        if rest and rest.get("changed"):
+            changed = True
+            found.append(f"{name}的页面可能改版了，还有 {count} 条没存成。先更新这个 Skill 再试，反复重跑没有用。")
+        elif not rest:
+            again = "now"
+            found.append(f"{name}有 {count} 条因为网络没存成，现在再跑一次就会补上。")
+        elif rest.get("rounds", 0) >= ROUNDS:
+            found.append(f"{name}连着几轮都不放行或连不上，还有 {count} 条先放下了，半天以后再跑。急着要就加 --retry。")
+        else:
             again = again or "later"
-            moment = datetime.fromisoformat(until.replace("Z", "+00:00")).astimezone()
-            found.append(f"{READERS[platform].NAME}这会儿不放行或连不上，还有 {count} 条。{moment:%H:%M} 以后再用同样的命令接着存，在那之前不会去打扰它。")
+            moment = datetime.fromisoformat(rest["until"].replace("Z", "+00:00")).astimezone()
+            found.append(f"{name}这会儿不放行或连不上，还有 {count} 条。{moment:%H:%M} 以后再用同样的命令接着存，在那之前不会去打扰它。")
+    unclear = sum(row["status"] == "failed" and row.get("reason") not in TRANSIENT | {"share_link_needed"} for row in run.rows)
+    if unclear and not changed:
+        found.append(f"有 {unclear} 条这次没取到，多半是删了或不公开。以后每次运行会再试，满三次就不再试。")
     if any(row.get("reason") == "share_link_needed" for row in run.rows):
         found.append("有小红书链接缺少访问参数，要从小红书重新复制或重新导出收藏夹。")
-    if any(str(gap).startswith("videos:") and "video_too_large" in gap for row in run.rows for gap in row.get("missing") or []):
+    lacks = [str(gap) for row in run.rows if row["status"] != "existing" for gap in row.get("missing") or []]
+    if any(gap.endswith("video_too_large") for gap in lacks):
         found.append("有视频超过大小上限，确定要存就加大 --max-video 再跑。")
+    if any(gap.endswith("out_of_time") for gap in lacks):
+        found.append("有视频在限定时间里没处理完。放到后台跑，并加上 --minutes 60。")
+    if any(row["status"] == "existing" and row.get("missing") for row in run.rows):
+        found.append("有以前存的还缺图片、视频或文字稿，已经试过几次。想再试就加 --retry。")
+    if any(row.get("earlier_text") for row in run.rows):
+        found.append("有作者改过文字。你当初存的那一版留在同一个文件夹里，文件名见 items 里的 earlier_text。")
     if any(row.get("install") for row in run.rows):
         found.append("转文字需要先装好 yichen-asr 或它的依赖，安装命令见 items 里的 install。")
+    elif any(gap in {"transcript:missing_dependency", "transcript:missing_credential"} for gap in lacks):
+        found.append("转文字的引擎还没有配好，先看 yichen-asr 的说明。本机免费的是 --transcribe whisper。")
     if any(row.get("paid_engine_used") for row in run.rows):
         found.append("这次用了 StepFun，费用记在你自己的账号上，这里看不到金额。")
     return again, found
@@ -218,7 +244,7 @@ def status(args: argparse.Namespace) -> Dict[str, Any]:
             "collections": dict(Counter(name for row in rows for name in row["collections"])),
             "with_video": sum(row["videos"] > 0 for row in rows), "with_transcript": sum(row["transcript"] for row in rows),
             "incomplete": [{"path": row["path"], "missing": row["missing"]} for row in rows if row["missing"]][:SHOWN],
-            "unavailable": len(library.unavailable), "resting": {name: until for name, until in library.resting.items() if until > now()},
+            "unavailable": len(library.unavailable), "resting": {name: rest["until"] for name, rest in library.resting.items() if rest.get("until", "") > now()},
             "companions": tools}
 
 
@@ -231,6 +257,14 @@ def search(args: argparse.Namespace) -> Dict[str, Any]:
     return {"command": "search", "library": str(library.root), "words": args.words, **found}
 
 
+def _trouble(exc: OSError) -> str:
+    if exc.errno == errno.ENOSPC:
+        return "磁盘满了，腾出空间再跑一次。"
+    if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
+        return "这个位置写不进去。可能是没有权限、磁盘只读，或者资料库里的文件正被别的程序打开。"
+    return f"文件读写失败（{exc.strerror or type(exc).__name__}）。"
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -240,9 +274,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         code, out = save(args) if args.command == "save" else (0, status(args) if args.command == "status" else search(args))
     except SaveError as exc:
         code, out = 2, {"command": args.command, "error": exc.code, "message": exc.message, **exc.details}
-    except OSError as exc:  # such as a list that another program keeps open on Windows
-        code, out = 2, {"command": args.command, "error": "write_failed", "message": f"文件读写失败（{exc.strerror or type(exc).__name__}）。"
-                        "关掉正在打开目录文件的程序再跑一次，存好的都在。"}
+    except OSError as exc:
+        code, out = 2, {"command": args.command, "error": "write_failed", "message": _trouble(exc) + "已经存好的都在。"}
     except KeyboardInterrupt:
         code, out = 130, {"command": args.command, "error": "interrupted", "message": "已停下。存好的都在，再跑一次会接着来。"}
     print(json.dumps(out, ensure_ascii=False, indent=2))

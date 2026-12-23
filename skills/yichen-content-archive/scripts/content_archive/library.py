@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
@@ -11,7 +12,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from .files import SaveError, new_dir, plain, read_json, replace_json, replace_text, safe_name
+from .files import SaveError, digest, new_dir, plain, read_json, replace_json, replace_text, safe_name
 
 SCHEMA = "content-archive/1"
 FOLDER = "content-archive"
@@ -24,7 +25,9 @@ README = """# 内容归档
 - `unavailable.json`：打不开的链接和原因，下次不再重复请求。
 - `runs/`：每次运行的记录。
 
-想写笔记，直接写在 `content.md` 里。改过的文件不会被程序覆盖。
+想写笔记，直接写在每条的 `content.md` 里。改过的文件不会被程序覆盖。上面四个文件会重写，不要往里写。
+
+`items/` 下面可以自己建文件夹分类，把整条的文件夹拖进去就行，程序找得到。
 """
 
 
@@ -48,25 +51,41 @@ def _schema(path: Path) -> str:
     return str(found.get("schema")) if isinstance(found, dict) else ""
 
 
+def _sound(facts: Any) -> Optional[Dict[str, Any]]:
+    """Metadata in the form the program relies on. One file damaged by hand must not stop every command."""
+    if not isinstance(facts, dict) or not isinstance(facts.get("id"), str) or str(facts.get("platform")) not in _platforms():
+        return None
+    texts = ("title", "author", "published_at", "saved_at", "updated_at", "source", "kind")
+    lists = ("keys", "missing", "collections", "limits", "posts", "content_sha256")
+    return {**facts, **{name: facts[name] if isinstance(facts.get(name), str) else None for name in texts},
+            **{name: [one for one in value if isinstance(one, str)] if isinstance(value, list) else [] for name in lists for value in [facts.get(name)]},
+            **{name: [one for one in value if isinstance(one, dict) and isinstance(one.get("index"), int) and isinstance(one.get("source"), str)]
+               if isinstance(value, list) else [] for name in ("images", "videos") for value in [facts.get(name)]},
+            **{name: facts[name] if isinstance(facts.get(name), dict) else None for name in ("transcript", "transcript_gap")},
+            "tries": facts["tries"] if isinstance(facts.get("tries"), int) else 0}
+
+
+def _platforms() -> Any:
+    from .readers import READERS
+    return READERS
+
+
 class Library:
     def __init__(self, root: Path, create: bool = False) -> None:
         self.root = Path(root).expanduser().absolute()
+        self.leftovers: List[Path] = []
         ours = any(_schema(path).startswith("content-archive/") for path in chain(
-            [self.root / "index.json"], (self.root / "items").glob("*/*/metadata.json")))
-        # .DS_Store and similar leftovers do not make a folder somebody else's.
+            [self.root / "index.json"], (folder / "metadata.json" for folder in self._works())))
+        # .DS_Store and similar leftovers do not make a folder somebody else's. Neither does our own first file, cut short.
         if self.root.exists() and not ours and (not self.root.is_dir() or any(
-                not entry.name.startswith(".") for entry in self.root.iterdir())):
+                not entry.name.startswith(".") and entry.name != "index.json.tmp" for entry in self.root.iterdir())):
             raise SaveError("not_an_archive", "这个文件夹里有别的东西，不是内容归档。请换一个空文件夹或新路径。")
         if not ours and not create:
             raise SaveError("no_archive", "这里还没有归档。先用 save 存一条内容。", library=str(self.root))
-        if not ours:
-            try:
-                (self.root / "items").mkdir(parents=True, exist_ok=True)
-                (self.root / "runs").mkdir(exist_ok=True)
-                replace_text(self.root / "README.md", README)
-                replace_json(self.root / "index.json", {"schema": SCHEMA, "items": []})
-            except OSError as exc:
-                raise SaveError("write_failed", "归档文件夹建不出来，请检查磁盘和权限。") from exc
+        if not ours:  # the list comes first. It marks the folder as an archive even if nothing else gets written
+            self.root.mkdir(parents=True, exist_ok=True)
+            replace_json(self.root / "index.json", {"schema": SCHEMA, "items": []})
+            replace_text(self.root / "README.md", README)
         self.items: Dict[str, Dict[str, Any]] = {}  # folder below the root -> metadata
         self.keys: Dict[str, str] = {}  # every key of a work -> folder
         self.scan()
@@ -78,14 +97,57 @@ class Library:
         gone, index = read_json(self.root / "unavailable.json"), read_json(self.root / "index.json")
         self.unavailable: Dict[str, Dict[str, Any]] = {key: row for key, row in gone.items() if isinstance(row, dict)} if isinstance(gone, dict) else {}
         resting = index.get("resting") if isinstance(index, dict) else None
-        self.resting: Dict[str, str] = dict(resting) if isinstance(resting, dict) else {}  # platform -> UTC time it may be asked again
-        for path in sorted((self.root / "items").glob("*/*/metadata.json")):
-            facts = read_json(path)
-            if isinstance(facts, dict) and facts.get("platform") and facts.get("id"):
-                facts = {"keys": [], "images": [], "videos": [], "missing": [], **facts}
-                if not (path.parent / "content.md").exists():
+        # platform -> {"until": UTC time it may be asked again, "rounds": rests in a row without a success}
+        self.resting: Dict[str, Dict[str, Any]] = {key: row for key, row in resting.items() if isinstance(row, dict)} if isinstance(resting, dict) else {}
+        for folder in sorted(self._works()):
+            facts = _sound(read_json(folder / "metadata.json"))
+            if facts:
+                names, text = facts.get("content_sha256") or [], folder / "content.md"
+                # Two names mean that a run ended between the metadata and the text. Then the text may still be the older one.
+                if not text.exists() or (len(names) > 1 and digest(text) in names[1:]):
                     facts["lost_text"] = True
-                self._add(path.parent.relative_to(self.root).as_posix(), facts)
+                self._add(folder.relative_to(self.root).as_posix(), facts)
+
+    def _works(self) -> Iterator[Path]:
+        """Every folder that holds a work, however the user arranged them below items/."""
+        self.leftovers = []
+        stack, seen = [self.root / "items"], set()
+        while stack:
+            folder = stack.pop()
+            try:
+                real = folder.resolve()
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            if real in seen:
+                continue
+            seen.add(real)
+            below = [Path(entry.path) for entry in entries if entry.is_dir()]
+            if any(entry.name == "metadata.json" for entry in entries):
+                self.leftovers += [Path(entry.path) for entry in entries if entry.name.startswith(".speech-")
+                                   or entry.name in {"metadata.json.tmp", "content.md.tmp", "video.mp4.part"}]
+                yield folder
+            else:
+                stack += below
+
+    def prepare(self) -> None:
+        """Make room for a run. What a killed run left half done is ours to remove."""
+        for name in ("items", "runs"):
+            (self.root / name).mkdir(exist_ok=True)
+        for path in self.leftovers:
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink()
+        self.leftovers.clear()
+
+    def notice_lost(self, folder: str) -> None:
+        """Look whether the stored files of a work are still there. Asked for with --retry only, since the user may have
+        removed a large video on purpose."""
+        facts = self.items[folder]
+        for kind in ("images", "videos"):
+            facts[kind] = [row if not row.get("path") or (self.root / folder / row["path"]).is_file() else {
+                **{name: value for name, value in row.items() if name != "path"}, "missing": "interrupted"} for row in facts[kind]]
 
     def _add(self, folder: str, facts: Dict[str, Any]) -> None:
         self.items[folder] = facts
@@ -150,13 +212,12 @@ def _cell(text: Any, chars: int = 60) -> str:
 
 
 def _link(path: str) -> str:
-    return re.sub(r"[ ()<>]", lambda m: f"%{ord(m[0]):02X}", path)
+    return re.sub(r"[ ()<>#%?\[\]]", lambda m: f"%{ord(m[0]):02X}", path)
 
 
 def _index(listed: List[Dict[str, Any]], unavailable: List[Dict[str, Any]]) -> str:
-    from .readers import READERS
-    lines = ["# 内容归档", "", f"共 {len(listed)} 条。" + (f"另有 {len(unavailable)} 条打不开，见文末。" if unavailable else "")]
-    for platform, reader in READERS.items():
+    lines = ["# 内容归档", "", "这份目录每次运行都会重写，笔记请写在每条的 `content.md` 里。", "", f"共 {len(listed)} 条。" + (f"另有 {len(unavailable)} 条打不开，见文末。" if unavailable else "")]
+    for platform, reader in _platforms().items():
         group = [row for row in listed if row["platform"] == platform]
         if not group:
             continue
@@ -168,9 +229,24 @@ def _index(listed: List[Dict[str, Any]], unavailable: List[Dict[str, Any]]) -> s
                          f"| [{_cell(row['title']) or '打开'}]({_link(row['path'])}/content.md) | {'、'.join(k for k in kept if k) or '文字'} |")
     if unavailable:
         lines += ["", "## 打不开的链接", "", "| 平台 | 链接 | 原因 |", "| --- | --- | --- |"]
-        lines += [f"| {_cell(row.get('platform'))} | {_cell(row.get('source'), 120)} | {_cell(row.get('message'))} |"
+        lines += [f"| {_cell(row.get('platform'))} | {_cell(row.get('source'), 400)} | {_cell(row.get('message'))} |"
                   for row in unavailable]
     return "\n".join(lines) + "\n"
+
+
+def _readable(folder: Path) -> str:
+    """The words of a work as a reader sees them: no header, no Markdown signs, with a transcript that stands in its own file."""
+    found = []
+    for path in [folder / "content.md", *sorted(folder.glob("transcript*.txt"))]:
+        try:
+            found.append(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+    text = found[0] if found else ""
+    if text.startswith("---\n"):
+        text = text.partition("\n---\n")[2]
+    text = re.sub(r"\\([\\`*_\[\]<>~|])", r"\1", text.replace("**", "").replace("~~", "")).replace("&lt;", "<")
+    return "\n".join([text, *(extra for extra in found[1:] if extra.strip() not in text)])
 
 
 def _fold(text: Any) -> str:
@@ -189,11 +265,7 @@ def look(library: Library, words: List[str], platform: Optional[str] = None, col
         if not wanted:
             hits.append((0, {**row}))
             continue
-        try:
-            text = (library.root / row["path"] / "content.md").read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            text = ""
-        body = text.split("\n---\n", 1)[-1]
+        body = _readable(library.root / row["path"])
         head, whole = _fold(f"{row['title']} {row['author']}"), _fold(body)
         if all(word in head or word in whole for word in wanted):
             score = sum(whole.count(word) + 10 * head.count(word) for word in wanted)

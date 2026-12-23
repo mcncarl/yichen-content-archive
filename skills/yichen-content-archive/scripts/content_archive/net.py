@@ -150,11 +150,18 @@ class Session:
                 raise failure(exc) from None
             fields = {name.lower(): value for name, value in answer.headers.items()}
             final = getattr(answer, "url", None) or url
-        if (fields.get("content-encoding") or "").strip().lower() in {"gzip", "x-gzip"} and body:
+        announced, whole = (fields.get("content-length") or "").strip(), True
+        if announced.isdigit() and len(body) < min(int(announced), MAX_PAGE):
+            whole = False  # Python hands over a page that broke off in the middle without a word
+        elif (fields.get("content-encoding") or "").strip().lower() in {"gzip", "x-gzip"} and body:
             try:
-                body = zlib.decompressobj(31).decompress(body, MAX_PAGE + 1)
+                worker = zlib.decompressobj(31)
+                body = worker.decompress(body, MAX_PAGE + 1)
+                whole = worker.eof or len(body) > MAX_PAGE
             except zlib.error:
-                raise SaveError("incomplete_download", "页面没有传完整。") from None
+                whole = False
+        if not whole:
+            raise SaveError("incomplete_download", "页面没有传完整。")
         if len(body) > MAX_PAGE:
             raise SaveError("unexpected_response", "页面大得不正常，已停下。")
         return Response(answer.status, final, fields, body)

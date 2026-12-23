@@ -30,14 +30,12 @@ python3 "SKILL_DIR/scripts/archive.py" save --from 链接清单.txt
 
 ## 转文字
 
-小红书和 TikTok 自带的字幕会自动存下来，不用转写。其他视频加 `--transcribe`，由另一个 Skill `yichen-asr` 完成。第一次先问用户用哪种：
+小红书和 TikTok 自带的字幕会自动存下来，不用转写。其他视频加 `--transcribe whisper`，由另一个 Skill `yichen-asr` 在本机免费转，第一次要下载 GB 级的模型。
 
-| 选项 | 费用 | 说明 |
-| --- | --- | --- |
-| `--transcribe whisper` | 免费 | 在本机跑，较慢，第一次要下载 GB 级的模型 |
-| `--transcribe stepfun` | 按用户自己的 StepFun 账号计费 | 快，声音会发给 StepFun |
-
-用户没有明确选 `stepfun` 就不要用。结果里出现 `install` 时，把安装命令告诉用户，由用户决定。只想要文字、不想留视频，用 `--media images --transcribe whisper`。
+- 结果里出现 `install` 时，把安装命令告诉用户，由用户决定装不装。
+- 只想要文字、不想留视频，用 `--media images --transcribe whisper`。
+- 视频多或很长时放到后台，加 `--minutes 60`。
+- `--transcribe stepfun` 只给已经在 yichen-asr 里自己配好 StepFun 的用户。声音会发给 StepFun，按用户自己的账号计费，用户明确点名才用。
 
 ## 搜索和总结
 
@@ -55,7 +53,7 @@ python3 "SKILL_DIR/scripts/archive.py" status
 1. 新存了几条，之前存过几条，几条打不开。
 2. 存在哪里，先打开 `index.md`。
 3. 哪几条不完整，为什么。原因代码见 [资料库说明](references/library.md)。
-4. 结果里的 `next` 是下一步建议，转成一句人话。
+4. 结果里的 `next` 是下一步建议，转成一句人话。有 `earlier_text` 时说明作者改过文字，旧版还在。
 
 `status` 是 `incomplete` 时不要说成全部存好。`limits` 里写的是存不了的部分，例如公众号文章里嵌的视频，也要说出来。
 

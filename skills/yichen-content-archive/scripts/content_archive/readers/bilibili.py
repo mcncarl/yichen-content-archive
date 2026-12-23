@@ -32,8 +32,10 @@ def _ask(session, path):
         raise SaveError("not_found", "这条 B 站视频已删除、下架或不公开。")
     if code in {-412, -352, -509, -799}:
         raise SaveError("rate_limited", "B 站限制了访问频率，过半小时再试。")
-    if code in {-101, -403, -10403, 87007, 87008}:
-        raise SaveError("login_required", "这条 B 站视频要登录、大会员或充电才能看。")
+    if code in {-10403, 87007, 87008}:
+        raise SaveError("members_only", "这条 B 站视频要大会员或充电才能看。")
+    if code in {-101, -403}:
+        raise SaveError("login_required", "B 站这次要求登录才能看，没有取到内容。")
     raise SaveError("unexpected_response", "B 站没有给出这条视频的信息。")
 
 
@@ -42,7 +44,7 @@ def read(work, session):
     part = int(wanted or 1)
     view = _ask(session, "web-interface/view?" + (f"bvid={video}" if video.startswith("BV") else f"aid={video[2:]}"))
     code = str(view.get("bvid") or "")
-    if (video.startswith("BV") and code != video) or not re.fullmatch(r"BV[0-9A-Za-z]{10}", code):
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", code) or video not in {code, f"av{view.get('aid')}"}:
         raise SaveError("target_mismatch", "B 站返回了另一条视频，没有保存。")
     pages = [row for row in rows(view.get("pages")) if row.get("cid")]
     page = next((row for row in pages if row.get("page") == part), {} if part > 1 else (pages or [{}])[0])
@@ -51,13 +53,16 @@ def read(work, session):
         raise SaveError("not_found", f"这条 B 站视频没有第 {part} 集。")
     title, notes, files = clean(view.get("title")), [], []
     try:
+        if view.get("is_upower_exclusive"):  # visitors only get a preview, which would pass for the whole video
+            raise SaveError("members_only", "这条 B 站视频要充电才能看。")
         play = _ask(session, f"player/playurl?bvid={code}&cid={cid}&platform=html5&high_quality=1&qn=64")
         files = [found for row in rows(play.get("durl")) for found in [addresses(row.get("url"), row.get("backup_url"))] if found]
+        if not files:
+            raise SaveError("unexpected_response", "B 站这次没有给出视频地址，没有保存。")
     except SaveError as exc:
-        if exc.code != "login_required":
+        if exc.code != "members_only":
             raise
-    if not files:
-        notes.append("video:login_required")
+        notes.append("video:members_only")
     if len(pages) > 1:
         notes.append(f"part:{part}/{len(pages)}")
         title = " ".join(piece for piece in (title, f"P{part}", clean(page.get("part"))) if piece)

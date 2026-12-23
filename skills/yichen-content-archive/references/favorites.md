@@ -22,10 +22,12 @@
 
 2. 把 `SKILL_DIR/scripts/favorites.js` 的完整内容放到这个页面里运行。它马上返回，之后自己往下滚。有的工具只收函数，就把整段包进 `() => { … }`。
 3. 让这个标签页留在最前面，每隔 10 到 20 秒看一次 `window.__contentArchive.status` 和 `window.__contentArchive.count`。
-4. `status` 变成 `done` 就滚到底了，浏览器会下载一个文件，例如 `抖音收藏-2026-12-23.txt`。工具拦了下载时，分段读 `window.__contentArchive.text()`，自己写成文件。
+4. 滚到底以后它还会再等半分钟左右，确认没有新的才算完。`status` 变成 `done` 就是滚到底了，浏览器会下载一个文件，例如 `抖音收藏-2026-12-23.txt`。工具拦了下载时，分段读 `window.__contentArchive.text()`，自己写成文件。
 5. 告诉用户条数。`expected` 是页面上写的总数，和 `count` 对不上时把两个数字都说出来。差的多半是已经失效的作品。
 
-`status` 是 `error` 时看 `message`，通常是没有停在收藏页。`stopped` 表示提前停下，清单不完整。
+`status` 是 `error` 时看 `message`，通常是没有停在收藏页。`stopped` 表示提前停下，清单不完整，`message` 里写着原因：点了停止、页面被切走、页面加载出错，或者到了时间上限。
+
+默认最多滚 60 分钟，大约够 X 书签五千条。更多时先在页面里运行 `window.__contentArchiveOptions = {minutes: 180}`，再运行脚本。
 
 页面中途跳出登录、滑块或“安全限制”时，停下来请用户自己处理，处理完再从第 1 步重来。不要替用户过验证，也不要换账号再试。
 

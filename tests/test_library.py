@@ -1,4 +1,5 @@
 """Finding stored works again, the lists for people and programs, and the command line around them."""
+import errno
 import io
 import json
 import os
@@ -7,7 +8,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from content_archive import cli
+from content_archive import cli, files
+from content_archive import library as library_module
 from content_archive.files import SaveError, document, safe_name
 from content_archive.library import Library, local_day
 
@@ -40,6 +42,15 @@ class SearchTests(ArchiveCase):
         self.assertEqual((self.titles("--platform", "douyin"), self.titles("--limit", "1")), ([], ["今天的晚饭"]))
         self.assertEqual(self.run_cli("search", "--since", "昨天", code=2)["error"], "invalid_option")
 
+    def test_words_are_found_as_a_reader_sees_them(self):
+        row = self.run_cli("search", "步骤")["items"][0]
+        path = self.library / row["path"] / "content.md"
+        path.write_text("我的开头\n\n---\n\n参数 max\\_tokens 和 **重**点\\[1\\]", encoding="utf-8")  # rewritten by the user, no header any more
+        path.with_name("transcript.txt").write_text("视频里说到供应链金融", encoding="utf-8")
+        for word in ("max_tokens", "重点[1]", "我的开头", "供应链金融"):
+            with self.subTest(word=word):
+                self.assertEqual([hit["path"] for hit in self.run_cli("search", word)["items"]], [row["path"]])
+
     def test_a_hit_shows_where_the_word_stands_and_which_file_to_open(self):
         row = self.run_cli("search", "步骤")["items"][0]
         self.assertIn("附完整步骤", row["snippets"][0])
@@ -67,6 +78,62 @@ class LibraryTests(ArchiveCase):
         self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
         self.assertIn(row["path"], (self.library / "index.md").read_text(encoding="utf-8"))
 
+    def test_folders_the_user_arranged_are_still_found(self):
+        wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN)["items"][0]
+        place = self.library / "items/我的分类 #1/做菜"
+        place.mkdir(parents=True)
+        (self.library / row["path"]).rename(place / "番茄 (1)")
+        self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
+        self.assertEqual(sum("share/video" in url for url in wire.urls), 1)
+        self.assertEqual(self.run_cli("search", "测试视频")["items"][0]["path"], "items/我的分类 #1/做菜/番茄 (1)")
+        self.assertIn("(items/我的分类%20%231/做菜/番茄%20%281%29/content.md)", (self.library / "index.md").read_text(encoding="utf-8"))
+
+    @unittest.skipIf(os.name == "nt", "links need a permission there")
+    def test_a_linked_folder_on_another_disk_counts_and_a_circle_ends(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.save(DOUYIN)
+        elsewhere = self.root / "disk"
+        (self.library / "items/douyin").rename(elsewhere)
+        (self.library / "items/douyin").symlink_to(elsewhere, target_is_directory=True)
+        (elsewhere / "circle").symlink_to(self.library / "items", target_is_directory=True)
+        self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
+
+    def test_folders_that_are_not_ours_or_got_lost_do_not_end_a_run(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN)["items"][0]
+        for path in (self.library / "runs").iterdir():
+            path.unlink()
+        (self.library / "runs").rmdir()
+        left = self.library / row["path"] / ".speech-abc"  # a killed run leaves the video it only wanted to hear
+        left.mkdir()
+        (left / "video.mp4").write_bytes(b"x")
+        self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
+        self.assertEqual((left.exists(), len(list((self.library / "runs").iterdir()))), (False, 1))
+
+    def test_one_damaged_file_does_not_stop_the_others(self):
+        wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA, "fxtwitter": x_answer(x_status(media=None))})
+        row, other = self.save(DOUYIN, X)["items"]
+        path = self.library / row["path"] / "metadata.json"
+        for name in json.loads(path.read_text(encoding="utf-8")):
+            for odd in (None, 5, "x", [None, 5], {"a": []}):
+                facts = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps({**facts, name: odd}), encoding="utf-8")
+                self.assertEqual(self.run_cli("search", "第一行")["items"][0]["path"], other["path"])
+                self.assertTrue(self.run_cli("status")["exists"])
+                self.assertIn(self.save(X, DOUYIN, "--preview")["counts"].get("existing"), (1, 2))
+                path.write_text(json.dumps(facts), encoding="utf-8")
+        for name in ("unavailable.json", "index.json"):
+            (self.library / name).write_text("[1]", encoding="utf-8")
+        wire.seen.clear()
+        self.assertEqual((self.save(DOUYIN, X)["counts"], wire.seen), ({"links": 2, "existing": 2}, []))
+
+    def test_a_first_run_that_ends_at_once_leaves_a_usable_archive(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        with patch.object(library_module, "replace_text", side_effect=KeyboardInterrupt):
+            self.save(DOUYIN, code=130)
+        self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "saved": 1})
+
     def test_hostile_titles_stay_inside_their_cell_folder_and_header(self):
         evil = "../../etc | [x](javascript:alert(1)) <script>alert(1)</script> `id` $HOME\n---\nsource: evil"
         online(self, {"fxtwitter": x_answer(x_status(text=evil, author={"screen_name": "a", "name": "|<img src=x>\n# h"}, media=None))})
@@ -81,6 +148,13 @@ class LibraryTests(ArchiveCase):
         self.assertIn("<script>", self.item(row)[1]["title"])  # the data keeps what was written
         header = self.item(row)[0].split("\n---\n")[0]
         self.assertEqual([line.split(":")[0] for line in header.splitlines()[1:]], ["title", "platform", "author", "published_at", "source", "saved_at"])
+
+    def test_a_file_is_replaced_whole_or_not_at_all(self):
+        path = self.root / "a.md"
+        path.write_text("alt", encoding="utf-8")
+        with patch.object(files.os, "replace", side_effect=OSError(errno.ENOSPC, "full")), self.assertRaises(OSError):
+            files.replace_text(path, "neu")
+        self.assertEqual(path.read_text(encoding="utf-8"), "alt")
 
     def test_names_fit_every_file_system(self):
         self.assertEqual([safe_name(text) for text in ("a/b\\c:d", "  ..hidden  ", "\u202eevil\u200b", "CON?*<>|", "", None, "🎉" * 80)],
@@ -125,9 +199,19 @@ class CommandTests(ArchiveCase):
 
     def test_a_file_that_cannot_be_written_is_explained(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
-        with patch.object(Library, "publish", side_effect=PermissionError(13, "in use")):
-            self.assertEqual(self.save(DOUYIN, code=2)["error"], "write_failed")
+        for error, words in ((PermissionError(errno.EACCES, "in use"), "没有权限"), (OSError(errno.ENOSPC, "full"), "磁盘满了"), (OSError(errno.EIO, "odd"), "odd")):
+            with patch.object(Library, "publish", side_effect=error):
+                out = self.save(DOUYIN, code=2)
+            self.assertEqual(out["error"], "write_failed")
+            self.assertIn(words, out["message"])
         self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
+
+    def test_links_in_comments_are_counted(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        links = self.root / "links.txt"
+        links.write_text(f"# {X}\n#待看 {DOUYIN}\n", encoding="utf-8")
+        out = self.save("--from", str(links))
+        self.assertEqual((out["counts"], out["links_in_comments"]), ({"links": 1, "saved": 1}, 1))
 
     def test_links_from_standard_input(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})

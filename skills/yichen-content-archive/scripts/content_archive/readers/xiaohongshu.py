@@ -37,14 +37,12 @@ def read(work, session):
     query = urllib.parse.urlsplit(work.url).query
     page = usable(session.get(f"https://www.xiaohongshu.com/discovery/item/{work.id}?{query}",
                               {"User-Agent": MOBILE, "Accept-Language": "zh-CN,zh;q=0.9"}), NAME)
-    if "/404" in page.url:
-        raise SaveError("not_found", "这条小红书已删除、不公开，或分享链接过期了。")
-    if re.search(r"/(?:website-)?login", page.url):
+    if re.search(r"/(?:website-)?login|/captcha|error_code=3000(?:1[1-5])\b", page.url):
         raise SaveError("rate_limited", "小红书要求先登录或验证。这里不会绕过它，过一阵再接着存。")
     state = assigned(page.text(), "window.__INITIAL_STATE__")
     note = dig(state, "note", "noteDetailMap", work.id, "note") or dig(state, "noteData", "data", "noteData")
     if not isinstance(note, dict) or str(note.get("noteId") or note.get("id") or work.id).lower() != work.id:
-        raise SaveError("not_found", "小红书没有给出这条笔记，可能已删除、不公开，或分享链接过期了。")
+        raise SaveError("not_available", "小红书没有给出这条笔记，可能已删除、不公开，或分享链接过期了。")
     return _post(work, note, session)
 
 
@@ -55,8 +53,8 @@ def _post(work, note, session):
               for row in rows(note.get("imageList"))]
     images = [url for url in images if url]
     title, body = clean(note.get("title")), prose(note.get("desc")) or ""
-    if not (title or body or images or clips):
-        raise SaveError("unexpected_response", "小红书给出的笔记是空的。")
+    if not (title or body or images or clips) or (note.get("type") == "video" and not clips):
+        raise SaveError("unexpected_response", "小红书给出的笔记缺了内容，没有保存。")
     seconds = dig(note, "video", "capa", "duration")
     interact = note.get("interactInfo") or {}
     user = note.get("user") or {}

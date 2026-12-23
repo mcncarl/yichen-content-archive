@@ -25,7 +25,7 @@ class XTests(unittest.TestCase):
         rows = [x_status("1000000001", text="开头", media=None), x_status("1000000002", text="中间"), x_status("1000000003", text="结尾", media=None),
                 x_status("1000000009", text="别人的话", author={"screen_name": "stranger"})]
         post = self.read(x_answer(*rows, wanted="1000000002"), "https://x.com/someone/status/1000000002")
-        self.assertEqual((post.id, post.kind, post.aliases), ("1000000002", "thread", ["1000000001", "1000000003"]))
+        self.assertEqual((post.id, post.kind, post.posts), ("1000000002", "thread", ["1000000001", "1000000002", "1000000003"]))
         self.assertEqual([part.split("\n\n")[1] for part in post.body.split("\n\n---\n\n")], ["开头", "中间", "结尾"])
         self.assertIn("[2/3](https://x.com/someone/status/1000000002)", post.body)
         self.assertNotIn("别人的话", post.body)
@@ -36,8 +36,10 @@ class XTests(unittest.TestCase):
             {"container": "mp4", "url": "https://video.twimg.com/mid.mp4", "bitrate": 500}]}
         post = self.read(x_answer(x_status(
             media={"videos": [video]}, poll={"choices": [{"label": "选项甲", "percentage": 60}, {"label": "选项乙", "percentage": 40}], "total_votes": 10},
-            quote={"id": "42", "text": "被引用", "author": {"screen_name": "q"}, "media": {"photos": [{"url": "https://pbs.twimg.com/media/q.jpg"}]}})))
-        self.assertEqual((post.kind, post.videos, post.cover, post.images), ("video", ["https://video.twimg.com/high.mp4"], "https://pbs.twimg.com/t.jpg", ["https://pbs.twimg.com/media/q.jpg"]))
+            quote={"id": "42", "text": "被引用", "author": {"screen_name": "q"}, "media": {
+                "photos": [{"url": "https://pbs.twimg.com/media/q.jpg"}], "videos": [{"url": "https://video.twimg.com/quoted.mp4"}]}})))
+        self.assertEqual((post.kind, post.videos, post.cover, post.images), (
+            "video", ["https://video.twimg.com/high.mp4", "https://video.twimg.com/quoted.mp4"], "https://pbs.twimg.com/t.jpg", ["https://pbs.twimg.com/media/q.jpg"]))
         self.assertIn("投票（共 10 票）：\n\n- 选项甲（60%）\n- 选项乙（40%）", post.body)
         self.assertIn("> 引用 @q：\n> 被引用\n> ![](https://pbs.twimg.com/media/q.jpg)\n> https://x.com/q/status/42", post.body)
         self.assertEqual(self.read(x_answer(x_status(poll={"choices": "?"}))).notes, ["article:poll_unreadable"])
@@ -72,9 +74,16 @@ class XTests(unittest.TestCase):
         self.assertIn("看 " + shown, body)
         self.assertIn("````\n```\n" + TAG + "\n````", body)
         self.assertIn(shown, self.read(x_answer(x_status(text=TAG))).body)
+        raw = "<script>alert(1)</script>\n[a](javascript:alert(1)) [b](https://ok.example)\n```html\n<b>code</b>\n```\n<iframe src=x>\n[c]: data:text/html,x"
+        essay = self.article([{"type": "atomic", "text": " ", "entityRanges": [{"key": "1", "offset": 0, "length": 1}]},
+                              {"text": "点我", "entityRanges": [{"key": "2", "offset": 0, "length": 2}]}],
+                             [("1", {"type": "MARKDOWN", "data": {"markdown": raw}}), ("2", {"type": "LINK", "data": {"url": "javascript:alert(2)"}})])
+        body = self.read(x_answer(x_status(article=essay))).body
+        self.assertNotRegex(body, "<script|<iframe|javascript:|data:text")
+        self.assertIn("[b](https://ok.example)\n```html\n<b>code</b>\n```", body)  # code is shown, never run
 
     def test_refusals(self):
-        cases = ((page("{}", status=404), "not_found"), (data({"code": 200, "status": {"type": "tombstone"}}), "not_found"), (page("", status=429), "rate_limited"),
+        cases = ((page("{}", status=404), "not_found"), (page("{}", status=401), "not_found"), (data({"code": 200, "status": {"type": "tombstone"}}), "not_found"), (page("", status=429), "rate_limited"),
                  (page("", status=503), "http_error"), (page("no json"), "http_error"), (x_answer(x_status("42")), "target_mismatch"))
         for answer, code in cases:
             with self.subTest(code=code), self.assertRaises(SaveError) as caught:

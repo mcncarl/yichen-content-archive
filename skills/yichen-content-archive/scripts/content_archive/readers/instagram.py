@@ -12,6 +12,8 @@ SHORT = ()
 
 
 def match(parts, query):
+    if re.fullmatch(r"/share/(?:(?:p|reel|tv)/)?[\w-]+/?", parts.path):  # leads to the post under its real code
+        return "", f"https://www.instagram.com{parts.path}"
     found = re.fullmatch(r"/(?:[\w.]+/)?(p|reel|reels|tv)/([\w-]{6,40})(?:/.*)?", parts.path)
     if not found:
         return None

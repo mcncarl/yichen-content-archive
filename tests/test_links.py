@@ -54,7 +54,7 @@ class IdentifyTests(unittest.TestCase):
         cases = {
             "wrong_link_type": ("https://www.douyin.com/user/self", "https://www.xiaohongshu.com/user/profile/" + "a" * 24, "https://x.com/someone",
                                 "https://x.com/i/article/2070017127701176534", "https://x.com/i/lists/1", "https://mp.weixin.qq.com/mp/profile_ext?action=home",
-                                "https://weibo.com/u/2656274875", "https://www.bilibili.com/read/cv123", "https://space.bilibili.com/1", "https://www.kuaishou.com/profile/3x",
+                                "https://weibo.com/u/2656274875", "https://weibo.com/2656274875/profile", "https://www.bilibili.com/read/cv123", "https://space.bilibili.com/1", "https://www.kuaishou.com/profile/3x",
                                 "https://www.tiktok.com/@nba", "https://www.instagram.com/nasa/", "https://www.threads.com/@zuck", "https://v.douyin.com/"),
             "unsupported": ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.zhihu.com/question/1", "https://www.reddit.com/r/a/comments/b", "https://github.com/a/b",
                             "https://channels.weixin.qq.com/x", "https://example.com/video/7611845735025364265", "https://notdouyin.com/video/7611845735025364265",
@@ -72,10 +72,11 @@ class IdentifyTests(unittest.TestCase):
         self.assertIn("YouTube", caught.exception.message)
 
     def test_a_link_file_may_hold_share_texts_and_comments(self):
-        text = ("# collection: 抖音收藏\n# https://x.com/comment/status/1\n7.64 复制打开抖音，看看【某作者的作品】 https://v.douyin.com/iABC-1/ 01/02 u@S.yt\n"
+        text = ("# collection: 抖音收藏\n# https://x.com/comment/status/1\n#待看 https://x.com/a/status/9\n7.64 复制打开抖音，看看【某作者的作品】 https://v.douyin.com/iABC-1/ 01/02 u@S.yt\n"
                 "看这篇（https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrSt）和https://x.com/a/status/2。\nhttps://x.com/a/status/2\n[note](https://x.com/a/status/3)\n")
-        self.assertEqual(read_links(text), ["https://v.douyin.com/iABC-1/", "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrSt",
-                                            "https://x.com/a/status/2", "https://x.com/a/status/3"])
+        self.assertEqual(read_links("https://www.douyin.com/video/7611845735025364265复制打开"), (["https://www.douyin.com/video/7611845735025364265"], 0))
+        self.assertEqual(read_links(text), (["https://x.com/a/status/9", "https://v.douyin.com/iABC-1/", "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrSt",
+                                             "https://x.com/a/status/2", "https://x.com/a/status/3"], 1))
 
 
 class ShortLinkTests(unittest.TestCase):
@@ -85,7 +86,10 @@ class ShortLinkTests(unittest.TestCase):
         return follow(work, Session(READERS[work.platform].HOSTS))
 
     def test_steps_are_followed_until_a_work_is_named(self):
-        cases = (("https://v.douyin.com/iABC-1/", {"v.douyin.com": moved("https://www.iesdouyin.com/share/video/7611845735025364265/?u_code=me")}, "douyin:7611845735025364265"),
+        cases = (("https://www.instagram.com/share/reel/BAJ1abcDEF/", {"/share/": moved("https://www.instagram.com/reel/Chunk8-jurw/?igsh=me")}, "instagram:Chunk8-jurw"),
+                 ("https://www.kuaishou.com/f/X-8abcDEF", {"/f/": moved("https://www.kuaishou.com/short-video/3x9n9td8cgjbr2e?x=1")}, "kuaishou:3x9n9td8cgjbr2e"),
+                 ("https://v.douyin.com/iABC-1/复制此链接", {"v.douyin.com/iABC-1/": moved("https://www.douyin.com/note/7611845735025364265")}, "douyin:7611845735025364265"),
+                 ("https://v.douyin.com/iABC-1/", {"v.douyin.com": moved("https://www.iesdouyin.com/share/video/7611845735025364265/?u_code=me")}, "douyin:7611845735025364265"),
                  ("https://xhslink.com/m/AbC", {"xhslink.com": moved(f"https://www.xiaohongshu.com/discovery/item/{NOTE}?xsec_token=T&shareRedId=me")}, f"xiaohongshu:{NOTE}"),
                  ("https://b23.tv/AbC", {"b23.tv": moved("https://www.bilibili.com/video/BV1GJ411x7h7?p=2&share=me")}, "bilibili:BV1GJ411x7h7-p2"),
                  ("https://vm.tiktok.com/ZM1/", {"vm.tiktok.com": moved("https://www.tiktok.com/t/ZT2/"), "/t/ZT2": moved("https://www.tiktok.com/@a/video/7711421287968673037?_t=me")},

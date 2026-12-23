@@ -12,7 +12,7 @@ No API key, no payment, and your accounts are never used to fetch content. It is
 npx skills add mcncarl/yichen-content-archive
 ```
 
-You need Python 3.9 or newer and nothing else. Open a new chat after installing.
+You need Python 3.9 or newer, and [Node.js](https://nodejs.org) for the command above. Without Node.js, copy the folder `skills/yichen-content-archive` into the skills directory of your agent. Open a new chat after installing.
 
 ## Just ask
 
@@ -43,7 +43,7 @@ YouTube, Zhihu, WeChat Channels, Reddit, Facebook and LinkedIn are left out on p
 
 ## What you get
 
-One folder per post, ready for Obsidian, with `content.md`, the pictures, the video and a transcript. `index.md` lists everything. Nothing is stored twice, broken downloads continue, and gaps are filled on the next run. Once you write a note into `content.md`, the program leaves that file alone.
+One folder per post, ready for Obsidian, with `content.md`, the pictures, the video and a transcript. `index.md` lists everything. Nothing is stored twice, an interrupted run goes on where it ended, and gaps are filled on the next run. Once you write a note into `content.md`, the program leaves that file alone. When an author rewrites a post, the version you saved stays beside the new one.
 
 ## Exporting favourites
 
@@ -51,7 +51,7 @@ Open your favourites page in a browser where you are signed in and run one small
 
 ## Transcripts
 
-Captions of Xiaohongshu and TikTok are stored directly. Other videos go through the separate free Skill [yichen-asr](https://github.com/mcncarl/yichen-skills), with local Whisper or your own paid StepFun account. It runs only when you ask.
+Captions of Xiaohongshu and TikTok are stored directly. Other videos go through the separate free Skill [yichen-asr](https://github.com/mcncarl/yichen-skills) with Whisper on your own computer. It runs only when you ask.
 
 ## Privacy
 

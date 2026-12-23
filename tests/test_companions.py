@@ -50,13 +50,17 @@ class SpeechTests(SpeechCase):
         with patch.dict(os.environ, {"MY_SECRET_KEY": "x", "STEPFUN_API_KEY": "x"}):
             row = self.save(DOUYIN, "--transcribe", "whisper")["items"][0]
         text, facts = self.item(row)
-        self.assertEqual((row["status"], facts["transcript"]), ("saved", {"source": "whisper", "model": "turbo"}))
+        self.assertEqual((row["status"], facts["transcript"]["source"], facts["transcript"]["model"]), ("saved", "whisper", "turbo"))
         self.assertTrue(text.endswith("## 文字稿\n\n来源：本地 Whisper\n\n说了一句话\n"))
         self.assertEqual((self.library / row["path"] / "transcript.txt").read_text(encoding="utf-8"), "说了一句话\n")
         call = self.calls()[0]
         self.assertEqual(call["args"]["--asr-engine"], "whisper")
+        self.assertIn("--language=zh", call["argv"])  # a Chinese platform
         self.assertIn("--title=奇怪的标题", call["argv"])  # one argument, whatever the title begins with
         self.assertFalse({"MY_SECRET_KEY", "STEPFUN_API_KEY"} & set(call["env"]))
+        with patch.dict(os.environ, {"MY_SECRET_KEY": "x", "STEPFUN_API_KEY": "x", "YICHEN_STEP_ASR_SCRIPT": "x"}):
+            passed = set(companions._environment("stepfun"))
+        self.assertEqual({"MY_SECRET_KEY", "STEPFUN_API_KEY", "YICHEN_STEP_ASR_SCRIPT"} & passed, {"STEPFUN_API_KEY", "YICHEN_STEP_ASR_SCRIPT"})
 
     def test_a_stored_video_is_transcribed_without_asking_the_platform(self):
         wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
@@ -114,7 +118,7 @@ class SpeechTests(SpeechCase):
 
     def test_a_silent_video_is_not_tried_again_and_again(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
-        self.install(text="  ")
+        self.install(code=1, error={"category": "whisper_empty_transcript"})
         self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["items"][0]["missing"], ["transcript:no_speech"])
         self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "existing": 1})
 
@@ -128,6 +132,77 @@ class SpeechTests(SpeechCase):
         self.assertTrue(row["content_kept"])
         self.assertEqual(path.read_text(encoding="utf-8"), "我自己整理的")
         self.assertIn("transcript.txt", self.files(row))
+
+    def test_a_foreign_video_is_not_forced_into_chinese(self):
+        self.install()
+        video = {"videos": [{"url": "https://video.twimg.com/a.mp4", "formats": []}]}
+        online(self, {"fxtwitter": x_answer(x_status(media=video)), "video.twimg.com": clip()})
+        self.save(X, "--transcribe", "whisper")
+        self.assertIn("--language=", self.calls()[0]["argv"])
+
+    def test_part_of_the_words_is_not_all_of_them(self):
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2)]}
+        online(self, {"fxtwitter": x_answer(x_status(media=media)), "video.twimg.com": clip()})
+        self.install()
+        real, calls = companions.transcribe, []
+
+        def second_fails(*argv):
+            calls.append(argv)
+            if len(calls) == 2:
+                raise SaveError("transcription_failed", "x", started=True)
+            return real(*argv)
+        with patch.object(companions, "transcribe", side_effect=second_fails):
+            row = self.save(X, "--transcribe", "whisper")["items"][0]
+        self.assertEqual((row["status"], row["missing"]), ("incomplete", ["transcript:partial"]))
+        self.assertIn("说了一句话", self.item(row)[0])
+        self.assertEqual(self.save(X, "--transcribe", "whisper")["counts"], {"links": 1, "existing": 1})
+        row = self.save(X, "--transcribe", "whisper", "--retry")["items"][0]
+        self.assertEqual((row["status"], self.item(row)[0].count("说了一句话"), self.item(row)[0].count("## 文字稿")), ("saved", 2, 1))
+
+    def test_a_video_too_large_for_its_words_waits_for_a_higher_limit(self):
+        self.install()
+        wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA, "douyinvod.com": lambda: clip(Content_Length=str(700 * 1024 ** 2))})
+        words = (DOUYIN, "--media", "images", "--transcribe", "whisper")
+        self.assertEqual(self.save(*words)["items"][0]["missing"], ["transcript:video_too_large"])
+        self.assertEqual(self.save(*words)["counts"], {"links": 1, "existing": 1})
+        wire.answers["douyinvod.com"] = [clip]
+        self.assertEqual(self.save(*words, "--max-video", "900")["counts"], {"links": 1, "saved": 1})
+
+    def test_a_paid_run_that_was_cut_off_is_never_repeated_by_itself(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install()
+        with patch.object(companions, "run_tool", side_effect=KeyboardInterrupt) as engine:
+            self.save(DOUYIN, "--transcribe", "stepfun", code=130)
+            for _ in range(3):
+                self.assertEqual(self.save(DOUYIN, "--transcribe", "stepfun")["counts"], {"links": 1, "existing": 1})
+        self.assertEqual(engine.call_count, 1)
+        self.assertEqual(self.save(DOUYIN, "--transcribe", "stepfun", "--retry")["counts"], {"links": 1, "saved": 1})
+
+    def test_the_users_own_transcript_stays(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN)["items"][0]
+        mine = self.library / row["path"] / "transcript.txt"
+        mine.write_text("我自己听写的", encoding="utf-8")
+        self.install()
+        self.save(DOUYIN, "--transcribe", "whisper")
+        self.assertEqual(mine.read_text(encoding="utf-8"), "我自己听写的")
+        self.assertIn("说了一句话", (mine.with_name("transcript-2.txt")).read_text(encoding="utf-8"))
+
+    def test_the_words_survive_when_only_their_file_is_deleted(self):
+        self.install()
+        wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN, "--media", "images", "--transcribe", "whisper")["items"][0]
+        (self.library / row["path"] / "transcript.txt").unlink()
+        self.save(DOUYIN)
+        self.assertIn("video.mp4", self.files(row))
+        self.assertIn("说了一句话", self.item(row)[0])
+        self.assertTrue(wire.seen)
+
+    def test_an_engine_that_is_not_set_up_is_explained(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install(code=2, error={"category": "missing_dependency"})  # the public yichen-asr brings no StepFun runner
+        out = self.save(DOUYIN, "--transcribe", "stepfun")
+        self.assertIn("还没有配好", " ".join(out["next"]))
 
     def test_a_picture_post_needs_no_speech(self):
         self.install()

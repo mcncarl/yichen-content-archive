@@ -83,9 +83,12 @@ class XiaohongshuTests(ReaderCase):
         self.refuses(f"https://www.xiaohongshu.com/explore/{NOTE}", {}, "share_link_needed")
 
     def test_missing_notes_and_login_pages(self):
-        self.refuses(self.link, {"/discovery/item/": page("<script>window.__INITIAL_STATE__={}</script>")}, "not_found")
-        self.refuses(self.link, {"/discovery/item/": self.state(noteId="f" * 24)}, "not_found")
-        self.refuses(self.link, {"/discovery/item/": moved("https://www.xiaohongshu.com/404/sec_1"), "/404/": page("")}, "not_found")
+        self.refuses(self.link, {"/discovery/item/": page("<script>window.__INITIAL_STATE__={}</script>")}, "not_available")
+        self.refuses(self.link, {"/discovery/item/": self.state(noteId="f" * 24)}, "not_available")
+        self.refuses(self.link, {"/discovery/item/": self.state(type="video")}, "unexpected_response")  # a video note without its video
+        for code, reason in (("300031", "not_available"), ("300012", "rate_limited")):
+            answers = {"/discovery/item/": moved(f"https://www.xiaohongshu.com/404/sec_1?error_code={code}"), "/404/": page("")}
+            self.refuses(self.link, answers, reason)
         self.refuses(self.link, {"/discovery/item/": moved("https://www.xiaohongshu.com/website-login/captcha?x=1"), "/website-login/": page("")}, "rate_limited")
 
 
@@ -103,8 +106,9 @@ class KuaishouTests(ReaderCase):
         self.assertEqual((post.kind, post.images, post.videos), ("images", ["https://tx2.a.kwimgs.com/ufile/atlas/1.webp", "https://tx2.a.kwimgs.com/ufile/atlas/2.webp"], []))
 
     def test_a_missing_work(self):
-        self.refuses(self.link, {"/photo/simple/info": data({"result": 1, "photo": {"caption": "只剩文字"}})}, "not_found")
-        self.refuses(self.link, {"/photo/simple/info": data({"result": 109})}, "not_found")
+        self.refuses(self.link, {"/photo/simple/info": data({"result": 205, "error_msg": "作品不存在，可能已经被删除。"})}, "not_found")
+        self.refuses(self.link, {"/photo/simple/info": data({"result": 1, "photo": {"caption": "只剩文字"}})}, "not_available")
+        self.assertIn("审核", self.refuses(self.link, {"/photo/simple/info": data({"result": 226, "error_msg": "作品在审核中，请稍后观看。"})}, "not_available").message)
         self.refuses(self.link, {"/photo/simple/info": page("", status=503)}, "http_error")
 
 
@@ -146,6 +150,11 @@ class WeiboTests(ReaderCase):
 
     def test_deleted_login_and_foreign_answers(self):
         self.refuses(self.link, {**self.visitor, "statuses/show": data({"ok": 0, "message": "该微博不存在"})}, "not_found")
+        self.refuses(self.link, {**self.visitor, "statuses/show": data({"ok": 0, "message": "系统繁忙"})}, "not_available")
+        cut = {**self.visitor, "statuses/show": data(self.row(isLongText=True))}
+        for answer in (page("", status=403), data({"ok": 1})):
+            post = self.read(self.link, {**cut, "longtext": answer})
+            self.assertEqual((post.body, post.notes), ("短", ["text:only_the_beginning"]))
         self.refuses(self.link, {**self.visitor, "statuses/show": data({"ok": -100, "url": "https://weibo.com/login.php"})}, "login_required")
         self.refuses(self.link, {**self.visitor, "statuses/show": page("", status=403)}, "login_required")
         self.refuses(self.link, {**self.visitor, "statuses/show": data(self.row("5000000000000009"))}, "target_mismatch")
@@ -168,11 +177,17 @@ class BilibiliTests(ReaderCase):
 
     def test_a_paid_video_keeps_what_is_public(self):
         post = self.read(self.link, {"view?": self.view(), "playurl": data({"code": -10403, "message": "大会员专享限制"})})
-        self.assertEqual((post.videos, post.notes, post.title), ([], ["video:login_required"], "视频"))
+        self.assertEqual((post.videos, post.notes, post.title), ([], ["video:members_only"], "视频"))
+        post = self.read(self.link, {"view?": self.view(is_upower_exclusive=True)})  # visitors would get a preview only
+        self.assertEqual((post.videos, post.notes), ([], ["video:members_only"]))
 
     def test_refusals(self):
         self.refuses(self.link, {"view?": data({"code": -404})}, "not_found")
         self.refuses(self.link, {"view?": data({"code": -412})}, "rate_limited")
+        # A video that does not come this time is not the same as one for members.
+        self.refuses(self.link, {"view?": self.view(), "playurl": page("", status=403)}, "login_required")
+        self.refuses(self.link, {"view?": self.view(), "playurl": data({"code": 0, "data": {"durl": []}})}, "unexpected_response")
+        self.refuses("https://www.bilibili.com/video/av5", {"view?aid=5": self.view()}, "target_mismatch")
         self.refuses(self.link, {"view?": page("", status=412)}, "rate_limited")
         self.refuses(self.link + "?p=9", {"view?": self.view(2)}, "not_found")
         self.refuses(self.link, {"view?": self.view(bvid="BV1xx411c7mD")}, "target_mismatch")
@@ -193,6 +208,10 @@ class TiktokTests(ReaderCase):
     def test_a_video_with_its_spoken_captions(self):
         post = self.read(self.link, {"/video/7711421287968673037": self.item(), "/asr": page(VTT)})
         self.assertEqual((post.kind, post.captions, post.handle, post.metrics), ("video", "第一句\n第二句 & 完", "crumbl", {"views": 9}))
+
+    def test_captions_lost_to_the_network_are_worth_another_run(self):
+        self.refuses(self.link, {"/video/": self.item(), "/asr": ConnectionResetError(), "/mt": ConnectionResetError()}, "network_error")
+        self.assertIsNone(self.read(self.link, {"/video/": self.item(), "/asr": page("", status=404), "/mt": page("", status=404)}).captions)
 
     def test_a_photo_post(self):
         images = {"title": "", "images": [{"imageURL": {"urlList": [f"https://p16.tiktokcdn-us.com/{n}"]}} for n in (1, 2)]}
@@ -222,7 +241,9 @@ class MetaTests(ReaderCase):
 
     def test_only_the_requested_post_counts(self):
         other = {"code": "OTHER1", "caption": {"text": "another post"}}
-        self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"instagram.com": self.block(other)}, "not_found")
+        self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"instagram.com": self.block(other)}, "not_available")
+        bare = {"code": "BQ0eAlwhDrw", "user": {"username": "someone"}, "like_count": 1}
+        self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"instagram.com": self.block(bare)}, "not_available")
         self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"/p/": moved("https://www.instagram.com/accounts/login/?next=x"), "/accounts/": page("")}, "login_required")
 
     def test_threads_text_without_media(self):
@@ -245,7 +266,7 @@ class MetaTests(ReaderCase):
             "direct_replies": edges(piece("REPLY123", "回复别人"))}}
         foreign = {"id": "43_1", "text_post_app_info": {"self_thread": edges(piece("OTHER123", "另一串"))}}
         post = self.read("https://www.threads.com/@zuck/post/DhBo9uzkuuy/a-title-in-the-link?hl=en", {"threads.": self.block(row, foreign, neighbours)})
-        self.assertEqual((post.kind, post.aliases, post.images), ("thread", ["DhBo9uzkuux", "DhBo9uzkuuz"], ["https://scontent.cdninstagram.com/1.jpg"]))
+        self.assertEqual((post.kind, post.posts, post.images), ("thread", ["DhBo9uzkuux", "DhBo9uzkuuy", "DhBo9uzkuuz"], ["https://scontent.cdninstagram.com/1.jpg"]))
         self.assertEqual(post.notes, ["thread:longer"])
         self.assertEqual([part.split("\n\n")[1] for part in post.body.split("\n\n---\n\n")], ["第一段", "第二段", "第三段"])
         self.assertTrue(post.body.endswith("第三段\n\n![](https://scontent.cdninstagram.com/1.jpg)"))
@@ -259,6 +280,10 @@ class ParserTests(unittest.TestCase):
         for text, title in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(headline(text), title)
+
+    def test_half_an_emoji_is_dropped(self):
+        self.assertEqual(clean("好\ud83d"), "好")
+        self.assertEqual(clean("\ud83d\ude00好"), "😀好")
 
     def test_numbers_and_times(self):
         self.assertEqual([count(v) for v in (0, "1,234", "1.2万", "10万+", "", None, True, float("nan"), -1, "很多")], [0, 1234, "1.2万", "10万+", None, None, None, None, None, None])

@@ -100,7 +100,7 @@ class PictureTests(MediaCase):
 
     def test_one_bad_picture_costs_only_itself(self):
         urls = [f"https://p3.douyinpic.com/{n}.webp?sign=SECRET" for n in range(1, 5)] + ["https://evil.example/5.png"]
-        rows = [{"index": n, "source": "s", "missing": "interrupted"} for n in range(1, 6)]
+        rows = [{"index": n, "source": "s", "missing": "interrupted", "name": f"images/{n:03d}"} for n in range(1, 6)]
         rows[3] = {"index": 4, "source": "s", "path": "images/004.jpg"}
         session = self.session({"/1.webp": picture(), "/2.webp": page("", status=404), "/3.webp": [ConnectionResetError(), picture()]})
         done = media.save_images(session, douyin, [[url] for url in urls], self.folder, rows)

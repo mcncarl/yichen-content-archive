@@ -4,6 +4,7 @@ import json
 import re
 
 from ..files import SaveError
+from ..net import TRANSIENT
 from ..posts import Post, clean, counts, dig, first_url, prose, rows, spoken, stamp, usable
 
 NAME = "TikTok"
@@ -30,7 +31,7 @@ def read(work, session):
         detail = None
     item = dig(detail, "itemInfo", "itemStruct")
     if not isinstance(item, dict) or not item.get("id"):
-        if dig(detail, "statusCode") in {10204, 10215, 10216, 10222, 10231}:
+        if dig(detail, "statusCode") in {10204, 10215, 10216, 10222, 10231}:  # removed, under review, private, blocked region
             raise SaveError("not_found", "这条 TikTok 已删除、设为私密或在当前地区不可看。")
         raise SaveError("unexpected_response", "TikTok 的页面里没有这条作品，可能这次没有放行。")
     if str(item["id"]) != work.id:
@@ -56,7 +57,9 @@ def _captions(video, session):
     for row in tracks[:2]:
         try:
             answer = session.get(str(row.get("Url") or ""), {"Referer": REFERER}, hosts=MEDIA)
-        except SaveError:
+        except SaveError as exc:
+            if exc.code in TRANSIENT:  # worth another run. Without a word the captions would be lost for good
+                raise
             continue
         words = spoken(answer.text()) if answer.status == 200 else None
         if words:

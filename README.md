@@ -23,7 +23,7 @@ flowchart LR
 npx skills add mcncarl/yichen-content-archive
 ```
 
-电脑上要有 Python 3.9 或更新的版本，不用再装别的。装好后新开一个对话。
+电脑上要有 Python 3.9 或更新的版本，上面这条命令还要用到 [Node.js](https://nodejs.org)。不想装 Node.js，就把 `skills/yichen-content-archive` 整个文件夹复制到你的 Agent 的 skills 目录里，效果一样。装好后新开一个对话。
 
 ## 直接说就行
 
@@ -66,7 +66,7 @@ content-archive/
     └── video.mp4
 ```
 
-存过的不会重复存，网络断了接着存，缺的图片和视频下次自动补上。你在 `content.md` 里写了笔记，程序就不会再动它。
+存过的不会重复存，中断了下次接着存，缺的图片和视频会自动补。你在 `content.md` 里写了笔记，程序就不会再动它。作者后来改了文字，你当初存的那一版也会留着。
 
 ## 收藏是怎么导出来的
 
@@ -76,7 +76,7 @@ content-archive/
 
 ## 视频转文字
 
-小红书和 TikTok 自带的字幕会直接存下来。其他视频由另一个免费 Skill [yichen-asr](https://github.com/mcncarl/yichen-skills) 来转，可以选本机免费的 Whisper，也可以选自己付费的 StepFun。不说就不转，也不会自己花钱。
+小红书和 TikTok 自带的字幕会直接存下来。其他视频由另一个免费 Skill [yichen-asr](https://github.com/mcncarl/yichen-skills) 来转，用本机的 Whisper，不花钱，第一次要下载模型。不说就不转。
 
 ## 常见问题
 

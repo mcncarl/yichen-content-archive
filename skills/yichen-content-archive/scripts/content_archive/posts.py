@@ -45,6 +45,7 @@ class Post:
     tags: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)  # what the work holds and this copy does not
     aliases: List[str] = field(default_factory=list)  # other ids of the same work
+    posts: List[str] = field(default_factory=list)  # every post of a thread this copy holds, in order
     localize: Optional[Callable[[Dict[str, str]], str]] = None
 
 
@@ -52,6 +53,8 @@ def clean(value: Any) -> Optional[str]:
     """Readable text without invisible marks, or None. For names and titles, which are escaped where they are written."""
     if not isinstance(value, str):
         return None
+    # Titles are sometimes cut inside an emoji. Half a character cannot be written to a file.
+    value = value.encode("utf-16", "surrogatepass").decode("utf-16", "ignore")
     text = re.sub(r"[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]", "", value).replace("\r\n", "\n").replace("\r", "\n")
     text = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch) != "Cc")
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]{2,}", " ", text)).strip() or None

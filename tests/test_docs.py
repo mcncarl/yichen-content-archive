@@ -51,9 +51,13 @@ class DocumentTests(unittest.TestCase):
 
     def test_every_status_and_reason_has_a_line(self):
         guide = text(SKILL / "references/library.md")
-        for word in ("saved", "existing", "incomplete", "remaining", "unavailable", "failed", "unsupported", "repeated", *save.REFUSALS, *save.TRANSIENT - {"certificate_error"},
-                     "companion_missing", "missing_dependency", "no_speech", "video_too_large", "share_link_needed", "write_failed", "disk_low"):
-            self.assertIn(f"`{word}`", guide)
+        source = "".join(text(path) for path in (SKILL / "scripts/content_archive").rglob("*.py"))
+        raised = set(re.findall(r'SaveError\(\s*"([a-z_]+)"', source)) | set(re.findall(r'"((?:video|text|thread):[a-z_]+)"', source))
+        self.assertGreater(len(raised), 30)
+        for word in ("saved", "existing", "incomplete", "remaining", "unavailable", "failed", "unsupported", "repeated", "resting", "disk_low", "interrupted", "paid_run_interrupted",
+                     "transcript:partial", "missing_dependency", "missing_credential", "transcription_failed", *save.REFUSALS, *save.FINAL, *save.OPEN, *raised - {"members_only"}):
+            with self.subTest(word=word):
+                self.assertIn(f"`{word}`", guide)
 
     def test_links_between_the_files_work(self):
         for path in (ROOT / "README.md", ROOT / "README.en.md", *GUIDES):

@@ -54,21 +54,29 @@ def _report(text: str) -> Dict[str, Any]:
     return found
 
 
-def transcribe(source: Path, folder: Path, engine: str, title: str) -> Tuple[str, Dict[str, Any]]:
-    """(text, record). An error detail named started means the engine ran, so a paid one may have charged the user."""
+def transcribe(source: Path, folder: Path, engine: str, title: str, language: str, seconds: float) -> Tuple[str, Dict[str, Any]]:
+    """(text, record). An error detail named started means the engine ran, so a paid one may have charged the user.
+
+    An empty language lets Whisper find out by itself. The local engine ends with the time of the run. A paid one is not
+    cut off halfway.
+    """
     script = find_asr()
     if script is None:
         raise SaveError("companion_missing", "转文字要用 yichen-asr，还没有安装。", install=ASR_INSTALL)
     target = new_dir(folder / "transcript")
+    command = [sys.executable, "-X", "utf8", "-I", "-B", str(script), "--input", str(source), "--output-dir", str(target),
+               "--asr-engine", engine, "--title=" + title, *(["--language=" + language] if engine == "whisper" else [])]
     try:
-        code, out, err = run_tool([sys.executable, "-X", "utf8", "-I", "-B", str(script), "--input", str(source), "--output-dir", str(target),
-                                   "--asr-engine", engine, "--title=" + title], TRANSCRIBE_SECONDS, env=_environment(engine))
+        code, out, err = run_tool(command, max(60.0, seconds) if engine == "whisper" else TRANSCRIBE_SECONDS, env=_environment(engine))
     except SaveError as exc:
+        if exc.code == "timeout":
+            raise SaveError("out_of_time", "这次的时间不够转完，已停下。", started=True) from None
         exc.details["started"] = exc.code != "tool_unavailable"
         raise
     if code:
         report = _report(err)
         reason = report.get("category") if re.fullmatch(r"[a-z_]{3,40}", str(report.get("category"))) else "transcription_failed"
+        reason = "no_speech" if reason.endswith("empty_transcript") else reason
         install = [line for line in report.get("install_commands") or [] if isinstance(line, str)][:3]
         # Exit code 2 means yichen-asr refused before it sent anything.
         raise SaveError(reason, "yichen-asr 没有完成这次转写。", started=code != 2, **({"install": install} if install else {}))

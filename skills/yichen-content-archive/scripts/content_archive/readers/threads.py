@@ -38,5 +38,5 @@ def read(work, session):
             part for part in (meta.text(piece), *(f"![]({still})" for still in stills)) if part)))
         images, videos, covers = images + stills, videos + clips, covers + extra
     return meta.post(work, row, url, kind="thread", body=joined(parts), images=images, videos=videos,
-                     cover=covers[0] if covers else None, aliases=[code for code in chain if code != work.id],
+                     cover=covers[0] if covers else None, posts=list(chain),
                      notes=["thread:longer"] if any(dig(found, "page_info", "has_next_page") for group in lists.values() for found in group) else [])

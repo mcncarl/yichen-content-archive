@@ -8,7 +8,7 @@ import os
 import re
 import unicodedata
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Iterable, List, Optional, Tuple
 
 # Zero-width spaces, BOM and bidi overrides. ZWJ/ZWNJ stay so emoji survive.
 INVISIBLE_CHARS = dict.fromkeys(
@@ -39,10 +39,24 @@ def new_dir(base: Path) -> Path:
     raise SaveError("write_failed", "同名目录太多，换一个存放位置。")
 
 
+def with_name(folder: Path, name: str) -> List[Path]:
+    """Finished files below the folder that carry this name, whatever their type."""
+    return [path for path in (folder / name).parent.glob((folder / name).name + ".*") if path.suffix not in {".part", ".tmp"}]
+
+
+def free_name(folder: Path, name: str) -> str:
+    """This name, or the next one like it that no file occupies."""
+    for counter in range(1, 1000):
+        found = name if counter == 1 else f"{name}-{counter}"
+        if not with_name(folder, found):
+            return found
+    raise SaveError("write_failed", "同名文件太多，写不下去了。")
+
+
 def replace_text(path: Path, text: str) -> Path:
     """Write a file this program owns in one step, so a crash leaves either the old or the new version."""
     partial = path.with_name(path.name + ".tmp")
-    with partial.open("w", encoding="utf-8", newline="\n") as handle:
+    with partial.open("w", encoding="utf-8", errors="replace", newline="\n") as handle:
         handle.write(text)
     os.replace(partial, path)
     return path
@@ -69,7 +83,7 @@ def digest(path: Path) -> str:
 
 
 def text_digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
 
 def safe_name(*texts: Any, chars: int = 40, size: int = 110) -> str:

@@ -75,7 +75,7 @@ def _any(urls: List[str], fetch: Callable[[str], Any]) -> Any:
             try:
                 return fetch(url)
             except SaveError as exc:
-                if exc.code in {"video_too_large", "image_too_large"}:
+                if exc.code in {"video_too_large", "image_too_large", "out_of_time"}:
                     raise
                 failed = failed or exc  # the first address tells best what is wrong
                 if exc.code in TRANSIENT and not (number and exc.code == "timeout"):  # a slow host gets one second chance
@@ -89,24 +89,26 @@ def _any(urls: List[str], fetch: Callable[[str], Any]) -> Any:
 def save_images(session: Session, reader: Any, urls: List[List[str]], folder: Path, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Fetch the pictures that are not stored yet and return the updated records, in reading order.
 
-    Every picture comes as a list of addresses for the same file.
+    Every picture comes as a list of addresses for the same file. Its record already holds the name it will get.
     """
 
-    def fetch(index: int, mirrors: List[str]) -> str:
-        if index > MAX_IMAGES:
+    def fetch(row: Dict[str, Any], mirrors: List[str]) -> str:
+        if row["index"] > MAX_IMAGES:
             raise SaveError("image_limit", f"只保存前 {MAX_IMAGES} 张图。")
         extension, body = _any(mirrors, lambda url: fetch_image(session, reader, url))
-        (folder / "images").mkdir(exist_ok=True)
-        return _finish(folder / f"images/{index:03d}{extension}", body).relative_to(folder).as_posix()
+        path = folder / (row["name"] + extension)
+        path.parent.mkdir(exist_ok=True)
+        return _finish(path, body).relative_to(folder).as_posix()
 
     pool, done = ThreadPoolExecutor(max_workers=WORKERS), []
     try:
-        jobs = [None if row.get("path") else pool.submit(fetch, row["index"], url) for row, url in zip(records, urls)]
+        jobs = [None if row.get("path") else pool.submit(fetch, row, url) for row, url in zip(records, urls)]
         for row, job in zip(records, jobs):
             row = {name: value for name, value in row.items() if name != "missing"}
             done.append(row)
             try:
                 row["path"] = row.get("path") or job.result()
+                row.pop("name", None)
             except SaveError as exc:
                 row["missing"] = exc.code
             except OSError:
@@ -137,8 +139,11 @@ def save_cover(session: Session, reader: Any, url: Optional[str], folder: Path) 
         return None
 
 
-def save_video(session: Session, reader: Any, urls: List[str], path: Path, megabytes: int) -> Path:
-    """Stream one MP4 into place. A broken transfer starts over, and half a file never stays behind."""
+def save_video(session: Session, reader: Any, urls: List[str], path: Path, megabytes: int, deadline: float = float("inf")) -> Path:
+    """Stream one MP4 into place. A broken transfer starts over, and half a file never stays behind.
+
+    It stops a minute after the deadline of the run, before the caller of this program loses patience and kills it.
+    """
     partial, most = path.with_name(path.name + ".part"), megabytes * 1024 ** 2
 
     def stream(url: str) -> None:
@@ -147,6 +152,8 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
                 raise SaveError("unexpected_type", "返回的不是 MP4 视频。")
             expected, written, told = _size(answer), 0, time.monotonic()
             while True:
+                if time.monotonic() > deadline + 60:
+                    raise SaveError("out_of_time", "这次的时间不够下完这个视频，已停下。")
                 if time.monotonic() - told > 15:  # a long silence looks like a hang
                     told = time.monotonic()
                     print(f"    视频 {written // 1024 ** 2} MB" + (f" / {expected // 1024 ** 2} MB" if expected else ""), file=sys.stderr, flush=True)

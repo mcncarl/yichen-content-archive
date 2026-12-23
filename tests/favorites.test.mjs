@@ -11,7 +11,7 @@ let playwright = null;
 try { playwright = load("playwright"); } catch { /* reported by each test */ }
 const skip = playwright ? false : "playwright is not installed";
 const script = await readFile(new URL("../skills/yichen-content-archive/scripts/favorites.js", import.meta.url), "utf8");
-const FAST = {pause: 60, settle: 120};
+const FAST = {pause: 60, settle: 60};
 let browser;
 before(async () => { if (playwright) browser = await playwright.chromium.launch({executablePath: process.env.CHROMIUM || undefined}); });
 after(async () => browser?.close());
@@ -105,6 +105,29 @@ test("A page without the list, as shown before signing in, gives nothing instead
   const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", `<body>${footer}</body>`, {download: false});
   assert.deepEqual([got.status, got.count], ["done", 0]);
   assert.match(got.message, /登录/);
+});
+
+// The next page takes its time, longer than several looks at the end of the list.
+const slow = x.replace("setTimeout(() => { ready = Math.min(83, ready + 20); busy = false; draw(); }, 90)", "setTimeout(() => { ready = Math.min(83, ready + 20); busy = false; draw(); }, 500)");
+
+test("A slow next page is waited for, an error at the end is not taken for the end", {skip}, async () => {
+  assert.notEqual(slow, x);
+  assert.deepEqual([(await visit("https://x.com/i/bookmarks", slow)).count], [83]);
+  const broken = x.replace("ready < 83", "ready < 40").replace("draw(); onscroll", 'document.body.insertAdjacentHTML("beforeend", "<p>Something went wrong. Try reloading.</p>"); draw(); onscroll');
+  const got = await visit("https://x.com/i/bookmarks", broken);
+  assert.deepEqual([got.status, got.count], ["stopped", 40]);
+  assert.match(got.message, /加载出错.*不完整/);
+});
+
+test("Leaving the page ends the run, and nothing of the next page gets into the list", {skip}, async () => {
+  const got = await visit("https://x.com/i/bookmarks", x, {}, async (page) => {
+    await page.waitForFunction(() => window.__contentArchive.count > 0);
+    await page.evaluate(() => { history.pushState({}, "", "/home"); onscroll = null;
+      document.getElementById("list").innerHTML = '<article><a href="/stranger/status/99">1h</a></article>'; });
+  });
+  assert.equal(got.status, "stopped");
+  assert.match(got.message, /切走/);
+  assert.ok(got.count > 0 && !got.links.some((link) => link.includes("stranger")));
 });
 
 test("A wrong page is refused, and a run can be ended early without losing what it has", {skip}, async () => {
