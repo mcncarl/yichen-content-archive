@@ -4,7 +4,11 @@
 
 **Turn your Douyin favourites, Xiaohongshu collections and X bookmarks into a library of your own.** Text, pictures, videos and transcripts live on your computer and stay there when the original disappears. Your AI agent can then search and summarise them.
 
-No API key, no payment, and your accounts are never used to fetch content. It is an Agent Skill for Claude Code, Codex and similar tools.
+Use this Skill in Claude Code, Codex or similar tools. Saving public links requires no API key and does not use your accounts to fetch content.
+
+**Free for personal, non-commercial use.** Get prior written permission before using this Skill for company operations, internal business workflows run by staff or agents, client work or other commercial purposes, even without resale. Use the contact details in the [license](LICENSE) and describe who will use it and for what purpose.
+
+This Skill includes archiving and bookmark export. Yichen Research's MIT license covers its own code. Reused code and external tools retain their respective terms. See [sources and notices](THIRD_PARTY_NOTICES.md).
 
 ## Install
 
@@ -51,7 +55,7 @@ Open your favourites page in a browser where you are signed in and run one small
 
 ## Transcripts
 
-Captions of Xiaohongshu and TikTok are stored directly. Other videos go through the separate free Skill [yichen-asr](https://github.com/mcncarl/yichen-skills) with Whisper on your own computer. It runs only when you ask.
+Xiaohongshu and TikTok captions are saved directly. For other videos you can install [yichen-asr](https://github.com/mcncarl/yichen-skills/tree/main/yichen-asr) separately. Local Whisper transcription incurs no API charges. For business use, check that your written authorization also covers yichen-asr.
 
 ## Privacy
 
@@ -60,7 +64,7 @@ Captions of Xiaohongshu and TikTok are stored directly. Other videos go through 
 - No cookies are read and no logins are stored. Sharer details are removed from links.
 - Verification pages are never bypassed. The platform rests and the next run continues.
 
-The content belongs to its authors. Keep it for personal study and ask before you publish it again.
+Permission to use the software does not grant rights to the articles, images or media you save. Check your rights before republishing them or using them commercially.
 
 ## Command line
 

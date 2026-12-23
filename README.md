@@ -4,7 +4,11 @@
 
 **把抖音收藏、小红书收藏、X 书签存成自己的资料库。** 文字、图片、视频、文字稿都在你自己的电脑上，原帖删了也还在。之后让 AI 帮你找，帮你总结。
 
-不用 API Key，不用付费，也不会用你的账号去抓内容。这是一个 Agent Skill，在 Claude Code、Codex 这类工具里说一句话就能用。
+在 Claude Code、Codex 等工具里说一句话就能用。保存公开链接不需要 API Key，也不会用你的账号抓取内容。
+
+**个人非商业使用免费。** 公司内部运营、员工或内部 Agent 用于业务、客户交付及其他商用，均须事先取得书面授权，即使不对外销售也一样。请按 [许可协议](LICENSE) 中的联系方式申请，并说明使用主体和用途。
+
+本 Skill 包含内容归档和收藏导出。Yichen Research 的 MIT 许可仅适用于其授权的代码。沿用的代码和外部工具各自遵循原许可，详见[来源与许可声明](THIRD_PARTY_NOTICES.md)。
 
 ```mermaid
 flowchart LR
@@ -76,7 +80,7 @@ content-archive/
 
 ## 视频转文字
 
-小红书和 TikTok 自带的字幕会直接存下来。其他视频由另一个免费 Skill [yichen-asr](https://github.com/mcncarl/yichen-skills) 来转，用本机的 Whisper，不花钱，第一次要下载模型。不说就不转。
+小红书和 TikTok 自带的字幕会直接存下来。其他视频可按需调用另行安装的 [yichen-asr](https://github.com/mcncarl/yichen-skills/tree/main/yichen-asr)。本机 Whisper 转写不产生 API 费用，首次使用需下载模型。商用时请确认书面授权也覆盖 yichen-asr。
 
 ## 常见问题
 
@@ -97,7 +101,7 @@ content-archive/
 - 不读 Cookie，不保存登录信息。链接里的分享人信息会去掉。
 - 不会删除你的文件。
 
-存下来的内容版权归原作者，请只用于个人学习和研究，公开转载前先征得同意。
+本工具的商用授权不包含所保存文章、图片、音视频的版权许可。转载或商用这些内容前，请另行确认你有相应权利。
 
 ## 自己敲命令
 

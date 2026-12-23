@@ -5,6 +5,8 @@ description: 把抖音收藏、小红书收藏、X 书签和直接给的链接�
 
 # 内容归档
 
+内容归档和收藏导出仅限个人非商业使用免费。用于公司内部经营（包括员工和内部 Agent）、客户交付或其他商用，须事先取得书面授权。请查阅[许可协议](LICENSE)和[来源与许可声明](THIRD_PARTY_NOTICES.md)。从 Yichen Research 调用本 Skill 时，仍适用本 Skill 的许可。
+
 给一批链接，存成本地文件夹：正文、图片、视频、文字稿各就各位，每条一个文件夹。存过的自动跳过，缺的下次补上。只需要 Python 3.9 以上，不用登录，不用 API Key。
 
 先确定本 Skill 的实际目录，下面写作 `SKILL_DIR`。Windows 上把 `python3` 换成 `py`。
@@ -31,7 +33,7 @@ python3 "SKILL_DIR/scripts/archive.py" save --from 链接清单.txt
 
 ## 转文字
 
-小红书和 TikTok 自带的字幕会自动存下来，不用转写。其他视频加 `--transcribe whisper`，由另一个 Skill `yichen-asr` 在本机免费转，第一次要下载 GB 级的模型。
+小红书和 TikTok 自带的字幕会自动存下来，不用转写。其他视频加 `--transcribe whisper`，由另一个 Skill `yichen-asr` 在本机转写，无 API 费用，第一次要下载 GB 级的模型。商用时请确认书面授权也覆盖 yichen-asr。
 
 - 结果里出现 `install` 时，把安装命令告诉用户，由用户决定装不装。
 - 只想要文字、不想留视频，用 `--media images --transcribe whisper`。
@@ -65,6 +67,6 @@ python3 "SKILL_DIR/scripts/archive.py" status
 - 只存用户给出的单条内容。不搜索，不抓整个账号，不顺着推荐往下找。
 - 不删除资料库里的任何东西。用户改过的 `content.md` 不会被覆盖。
 - X 的内容要经过公共接口 FxTwitter 读取，它会知道读了哪几条帖子。用户不接受时就不要存 X。
-- 存下来的内容供个人学习和研究。用户要公开转载或商用时，提醒先取得作者同意。
+- 软件授权不包含已保存内容的版权许可。用户要公开转载或商用这些内容时，提醒先确认相应权利。
 
 平台能存什么、不能存什么，见 [平台说明](references/platforms.md)。YouTube、知乎、视频号、Reddit、Facebook、LinkedIn 不支持，直接告诉用户，不要改用别的办法硬存。

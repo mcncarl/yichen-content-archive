@@ -15,6 +15,21 @@ def text(path):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_standalone_install_keeps_license_and_notices(self):
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            with self.subTest(file=name):
+                self.assertEqual((SKILL / name).read_bytes(), (ROOT / name).read_bytes())
+        terms = text(SKILL / "LICENSE")
+        self.assertIn("non-commercial personal", terms)
+        self.assertIn("business-operational purpose", terms)
+        self.assertIn("prior written permission", " ".join(terms.split()))
+        notices = text(SKILL / "THIRD_PARTY_NOTICES.md")
+        self.assertIn("Copyright (c) 2026 Yichen (@mcncarl)", notices)
+        self.assertIn("MIT License", notices)
+        for path in (ROOT / "README.md", ROOT / "README.en.md", SKILL / "SKILL.md"):
+            with self.subTest(file=path.name):
+                self.assertIn("](LICENSE)", text(path))
+
     def test_the_header_fits_every_client(self):
         header = text(SKILL / "SKILL.md").split("---\n")[1]
         fields = dict(line.split(": ", 1) for line in header.strip().splitlines())
