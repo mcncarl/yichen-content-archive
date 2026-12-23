@@ -12,7 +12,7 @@ let playwright = null;
 try { playwright = load("playwright"); } catch { /* reported by each test */ }
 const skip = playwright ? false : "playwright is not installed";
 const script = await readFile(new URL("../skills/yichen-content-archive/scripts/favorites.js", import.meta.url), "utf8");
-const FAST = {pause: process.env.BROWSER === "webkit" ? 150 : 60, settle: 60, stall: 4};  // WebKit draws later
+const FAST = {pause: 60, settle: 60, stall: 4};
 let browser;
 before(async () => { if (playwright) browser = await playwright[process.env.BROWSER || "chromium"].launch({executablePath: process.env.CHROMIUM || undefined}); });
 after(async () => browser?.close());
@@ -188,6 +188,16 @@ test("A slow next page is waited for, an error at the end is not taken for the e
   const got = await visit("https://x.com/i/bookmarks", broken.replace("</body>", aside + "</body>"));
   assert.deepEqual([got.status, got.count], ["stopped", 40]);
   assert.match(got.message, /加载不出.*不完整/);
+});
+
+test("A slow computer draws the rows long after the scrolling, and none of them is passed over", async () => {
+  const late = x.replace("onscroll = () => { draw();", "onscroll = () => { clearTimeout(window.late); window.late = setTimeout(draw, 300);");
+  assert.notEqual(late, x);
+  const got = await visit("https://x.com/i/history", late, {download: false});
+  assert.deepEqual([got.status, got.count], ["done", 83]);
+  const cards = xiaohongshu.replace("onscroll = draw;", "onscroll = () => { clearTimeout(window.late); window.late = setTimeout(draw, 300); };");
+  assert.notEqual(cards, xiaohongshu);
+  assert.equal((await visit(`https://www.xiaohongshu.com/user/profile/${"a".repeat(24)}?tab=fav&subTab=note`, cards, {download: false})).count, 57);
 });
 
 test("X: as long as the page shows that it is loading, the list has not ended", async () => {

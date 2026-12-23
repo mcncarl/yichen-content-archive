@@ -169,6 +169,33 @@
     const end = Date.now() + seconds * 1000 * options.settle / 1500;
     while (state.status === "running" && Date.now() < end) await wait(Math.min(250, options.settle));
   }
+  // The works on the screen. A long list only draws what is near it, and a slow computer draws it late.
+  function onScreen() {
+    const ids = new Set();
+    for (const anchor of site.find()) {
+      const box = (anchor.closest(site.card) || anchor).getBoundingClientRect();
+      const one = box.height > 0 && box.bottom > 0 && box.top < innerHeight && site.read(new URL(anchor.getAttribute("href"), location.href));
+      if (one) ids.add(one.id);
+    }
+    return ids;
+  }
+  // In the first frame the page learns that it was scrolled, in the second one it may have drawn.
+  const frame = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), wait(2000)]);
+
+  // Every step leaves a third of the screen as it was. When nothing of it is to be seen, the page has not drawn yet, and
+  // going on would pass works over.
+  async function step() {
+    const last = onScreen();
+    list.scrollTop += Math.max(200, list.clientHeight * 0.7);
+    await frame();
+    for (let n = 0; n < 12 && last.size && state.status === "running" && !away() && ![...onScreen()].some((id) => last.has(id)); n++) {
+      if (n === 6) list.scrollTop -= list.clientHeight * 0.4;
+      await wait(options.pause || site.pause);
+      await frame();
+    }
+  }
+
+  let list = null;
   async function run() {
     const end = Date.now() + options.minutes * 60000;
     let why = "", quiet = 0, broken = 0;
@@ -176,7 +203,8 @@
     document.body.append(badge);
     show("内容归档：开始收集");
     await wait(options.settle);  // right after a click on the tab, the list of the tab before is still on its way out
-    let list = scroller(collect()), moved = Date.now(), furthest = 0;
+    let moved = Date.now(), furthest = 0;
+    list = scroller(collect());
     list.scrollTop = 0;
     await wait(options.settle);
     while (state.status === "running" && quiet < PATIENCE) {
@@ -199,7 +227,8 @@
       const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
       if (bottom && quiet) list.scrollTop -= Math.min(300, list.clientHeight / 2);  // some lists only load on a new arrival at the end
       await wait(bottom ? options.settle * (1 + quiet / 2) : options.pause || site.pause);
-      list.scrollTop += Math.max(200, list.clientHeight * 0.7);
+      if (!away()) collect();  // what was drawn in the meantime, before it is taken away again
+      await step();
       await wait(bottom ? options.settle / 3 : 0);
       if (!away()) collect();
       const reach = list.scrollTop + list.clientHeight;
