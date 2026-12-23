@@ -20,9 +20,9 @@ ENGINES = ("whisper", "stepfun")
 ASR_INSTALL = "npx skills add mcncarl/yichen-skills --skill yichen-asr"
 FT_INSTALL = "npm install -g fieldtheory && ft sync"
 TRANSCRIBE_SECONDS = 2 * 60 * 60
-_PASSED = ("HOME", "USER", "USERPROFILE", "PATH", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "APPDATA",
-           "LOCALAPPDATA", "XDG_CACHE_HOME", "HF_HOME", "HF_ENDPOINT", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
-           "https_proxy", "http_proxy", "no_proxy")
+_PASSED = ("HOME", "USER", "USERPROFILE", "PATH", "PATHEXT", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR",
+           "COMSPEC", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "HF_HOME", "HF_ENDPOINT", "HTTPS_PROXY", "HTTP_PROXY",
+           "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
 
 
 def find_asr() -> Optional[Path]:

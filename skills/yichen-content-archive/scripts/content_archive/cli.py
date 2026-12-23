@@ -166,20 +166,25 @@ def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
         out["more_items_in_record"] = len(changed) - SHOWN
     if name:
         out["collection"] = name
-    out["next"] = _advice(run, counts)
+    out["again"], out["next"] = _advice(run, counts)
     return (0 if good or counts.get("remaining") else 1), {key: value for key, value in out.items() if value}
 
 
-def _advice(run: Run, counts: Dict[str, int]) -> List[str]:
-    """What the user or the agent may do now. Nothing here happens by itself."""
-    found = []
+def _advice(run: Run, counts: Dict[str, int]) -> Tuple[Optional[str], List[str]]:
+    """("now", "later" or None for running the same command again, sentences for the user). Nothing happens by itself."""
+    found, again = [], None
+    waiting = sum(row["status"] == "remaining" and not row.get("reason") for row in run.rows)
     if run.stopped == "disk_low":
         found.append("磁盘快满了。换一个有空间的位置，或加 --media images 只存文字和图片。")
-    elif counts.get("remaining"):
-        found.append(f"还有 {counts['remaining']} 条没轮到，用同样的命令再跑一次就会接着存。")
-    resting = sorted({row["platform"] for row in run.rows if row.get("reason") in {"resting", "rate_limited", "blocked_or_verification"}})
-    if resting:
-        found.append(f"{'、'.join(READERS[name].NAME for name in resting)}限制了访问，隔一两个小时再跑，不要马上重试。")
+    elif waiting:
+        again = "now"
+        found.append(f"还有 {waiting} 条没轮到，现在用同样的命令再跑一次，会接着存。")
+    for platform, until in sorted(run.library.resting.items()):
+        count = sum(row.get("platform") == platform and row["status"] in {"remaining", "failed"} and bool(row.get("reason")) for row in run.rows)
+        if count and until > now():
+            again = again or "later"
+            moment = datetime.fromisoformat(until.replace("Z", "+00:00")).astimezone()
+            found.append(f"{READERS[platform].NAME}这会儿不放行或连不上，还有 {count} 条。{moment:%H:%M} 以后再用同样的命令接着存，在那之前不会去打扰它。")
     if any(row.get("reason") == "share_link_needed" for row in run.rows):
         found.append("有小红书链接缺少访问参数，要从小红书重新复制或重新导出收藏夹。")
     if any(str(gap).startswith("videos:") and "video_too_large" in gap for row in run.rows for gap in row.get("missing") or []):
@@ -188,7 +193,7 @@ def _advice(run: Run, counts: Dict[str, int]) -> List[str]:
         found.append("转文字需要先装好 yichen-asr 或它的依赖，安装命令见 items 里的 install。")
     if any(row.get("paid_engine_used") for row in run.rows):
         found.append("这次用了 StepFun，费用记在你自己的账号上，这里看不到金额。")
-    return found
+    return again, found
 
 
 def status(args: argparse.Namespace) -> Dict[str, Any]:
@@ -230,6 +235,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         code, out = save(args) if args.command == "save" else (0, status(args) if args.command == "status" else search(args))
     except SaveError as exc:
         code, out = 2, {"command": args.command, "error": exc.code, "message": exc.message, **exc.details}
+    except OSError as exc:  # such as a list that another program keeps open on Windows
+        code, out = 2, {"command": args.command, "error": "write_failed", "message": f"文件读写失败（{exc.strerror or type(exc).__name__}）。"
+                        "关掉正在打开目录文件的程序再跑一次，存好的都在。"}
     except KeyboardInterrupt:
         code, out = 130, {"command": args.command, "error": "interrupted", "message": "已停下。存好的都在，再跑一次会接着来。"}
     print(json.dumps(out, ensure_ascii=False, indent=2))

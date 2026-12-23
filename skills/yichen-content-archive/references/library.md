@@ -31,7 +31,7 @@ content-archive/
 | `saved` | 要的都存好了 | |
 | `existing` | 以前存过，跳过 | |
 | `incomplete` | 文字已存，还缺东西，见 `missing` | 再跑一次会自动补，补三次没成就不再试 |
-| `remaining` | 这次没轮到，或平台要歇一下 | 稍后用同样的命令再跑 |
+| `remaining` | 这次没轮到，或平台正在歇着（`resting`） | 按 `again` 做：`now` 现在再跑，`later` 等 `next` 里写的时间 |
 | `unavailable` | 已删除、不公开或失效 | 记下来了，不再请求。想再试加 `--retry` |
 | `failed` | 这次没取到 | 看 `message` |
 | `unsupported` | 不是单条内容，或平台不支持 | 换链接 |
@@ -43,8 +43,8 @@ content-archive/
 
 | 原因 | 意思 |
 | --- | --- |
-| `network_error`、`timeout`、`incomplete_download` | 网络问题，再跑一次 |
-| `rate_limited`、`blocked_or_verification` | 平台嫌太快或要验证，隔一两个小时 |
+| `network_error`、`timeout`、`incomplete_download`、`certificate_error` | 网络问题，再跑一次。总是出现就检查网络、代理和系统时间 |
+| `rate_limited`、`blocked_or_verification` | 平台嫌太快或要验证，自动歇半小时 |
 | `login_required` | 平台要求登录，存不了 |
 | `video_too_large` | 超过上限，确定要就加 `--max-video 1000`（单位 MB） |
 | `share_link_needed` | 小红书链接缺少访问参数，重新复制 |
@@ -66,7 +66,7 @@ content-archive/
 | `--transcribe whisper`、`stepfun` | 把视频里的话转成文字 |
 | `--max-video MB` | 单个视频的大小上限，默认 500 |
 | `--limit N`、`--minutes N` | 一次最多处理几条、几分钟，默认 30 条、8 分钟 |
-| `--retry` | 把记为打不开的也再试一次 |
+| `--retry` | 把记为打不开的也再试一次，正在歇着的平台也试 |
 | `--preview` | 不联网，只看会做什么 |
 
 退出码：0 是跑完了，具体看 `counts`。1 是一条都没存成。2 是开始前就停下了，看 `error`。

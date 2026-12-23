@@ -69,12 +69,16 @@ class Library:
                 raise SaveError("write_failed", "归档文件夹建不出来，请检查磁盘和权限。") from exc
         self.items: Dict[str, Dict[str, Any]] = {}  # folder below the root -> metadata
         self.keys: Dict[str, str] = {}  # every key of a work -> folder
-        self.unavailable: Dict[str, Dict[str, Any]] = read_json(self.root / "unavailable.json") or {}
         self.scan()
 
     def scan(self) -> None:
+        """Read the state of the folder. The works themselves are the source, the lists only add what they cannot know."""
         self.items.clear()
         self.keys.clear()
+        gone, index = read_json(self.root / "unavailable.json"), read_json(self.root / "index.json")
+        self.unavailable: Dict[str, Dict[str, Any]] = {key: row for key, row in gone.items() if isinstance(row, dict)} if isinstance(gone, dict) else {}
+        resting = index.get("resting") if isinstance(index, dict) else None
+        self.resting: Dict[str, str] = dict(resting) if isinstance(resting, dict) else {}  # platform -> UTC time it may be asked again
         for path in sorted((self.root / "items").glob("*/*/metadata.json")):
             facts = read_json(path)
             if isinstance(facts, dict) and facts.get("platform") and facts.get("id"):
@@ -134,7 +138,7 @@ class Library:
     def publish(self) -> None:
         """Rewrite both lists from what is stored."""
         listed = self.rows()
-        replace_json(self.root / "index.json", {"schema": SCHEMA, "count": len(listed), "items": listed})
+        replace_json(self.root / "index.json", {"schema": SCHEMA, "count": len(listed), "resting": self.resting, "items": listed})
         replace_json(self.root / "unavailable.json", self.unavailable)
         gone = [row for key, row in self.unavailable.items() if key not in self.keys]
         replace_text(self.root / "index.md", _index(listed, gone))

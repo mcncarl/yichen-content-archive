@@ -84,9 +84,11 @@ class RepeatedRunTests(ArchiveCase):
         wire = online(self, any_douyin(5))
         first = self.save(*works(5), "--limit", "2")
         self.assertEqual(first["counts"], {"links": 5, "saved": 2, "remaining": 3})
+        self.assertEqual(first["again"], "now")
         self.assertIn("还有 3 条没轮到", first["next"][0])
         self.assertEqual(self.save(*works(5), "--limit", "2")["counts"], {"links": 5, "existing": 2, "saved": 2, "remaining": 1})
-        self.assertEqual(self.save(*works(5), "--limit", "2")["counts"], {"links": 5, "existing": 4, "saved": 1})
+        last = self.save(*works(5), "--limit", "2")
+        self.assertEqual((last["counts"], "again" in last), ({"links": 5, "existing": 4, "saved": 1}, False))
         self.assertEqual(sum("/share/video/" in url for url in wire.urls), 5)
         self.assertEqual(len(list((self.library / "runs").iterdir())), 3)
 
@@ -225,8 +227,23 @@ class RefusalTests(ArchiveCase):
         wire = online(self, {"iesdouyin.com": wall, "fxtwitter": x_answer(x_status(media=None))})
         out = self.save(*works(5), X)
         self.assertEqual(out["counts"], {"links": 6, "remaining": 5, "saved": 1})
-        self.assertEqual(sum("iesdouyin" in url for url in wire.urls), 2)
-        self.assertTrue(any("抖音限制了访问" in line for line in out["next"]))
+        self.assertEqual((sum("iesdouyin" in url for url in wire.urls), out["again"]), (2, "later"))
+        self.assertRegex(" ".join(out["next"]), r"抖音这会儿不放行或连不上，还有 5 条。\d\d:\d\d 以后")
+        # Running the same command at once leaves the platform in peace. Later, or on request, it is asked again.
+        wire.seen.clear()
+        self.assertEqual((self.save(*works(5), X)["again"], wire.seen), ("later", []))
+        del wire.answers["iesdouyin.com"]
+        wire.answers.update({key: [value] for key, value in any_douyin(5).items()})
+        with patch.object(save, "now", side_effect=lambda later=None: "2099-01-01T00:00:00Z"):
+            self.assertEqual(self.save(*works(5), "--limit", "1")["counts"]["saved"], 1)
+        self.assertEqual(self.save(*works(5))["counts"], {"links": 5, "existing": 1, "saved": 4})
+
+    def test_an_unreachable_platform_does_not_hold_up_the_list(self):
+        posts = [f"https://x.com/a/status/10000000{n:02d}" for n in range(9)]
+        wire = online(self, {"fxtwitter": ConnectionRefusedError(), **any_douyin(2)})
+        out = self.save(*posts, *works(2), "--limit", "6")
+        self.assertEqual((out["counts"], out["again"]), ({"links": 11, "failed": 3, "remaining": 6, "saved": 2}, "later"))
+        self.assertEqual(sum("fxtwitter" in url for url in wire.urls), 6)  # three posts, each with one more try
 
     def test_what_is_stored_stays_when_the_original_disappears(self):
         wire = online(self, {"iesdouyin.com": [douyin(), GONE], **DOUYIN_MEDIA, "douyinvod.com": page("", status=503)})

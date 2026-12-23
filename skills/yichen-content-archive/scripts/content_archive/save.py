@@ -6,7 +6,7 @@ import shutil
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
@@ -17,9 +17,11 @@ from .net import TRANSIENT, Session, recorded, retry
 from .posts import Post, Work, headline
 from .readers import READERS, follow, identify
 
-# How much a refusal counts. A platform that reaches PATIENCE without a success in between rests until the next run.
-REFUSALS = {"rate_limited": 2, "blocked_or_verification": 2, "login_required": 1}
+# How much a failure counts. A platform that reaches PATIENCE without a success in between is left alone for a while,
+# so running the same command again and again neither annoys it nor turns in circles.
+REFUSALS = {"rate_limited": 2, "blocked_or_verification": 2, "login_required": 1, "network_error": 1, "timeout": 1, "certificate_error": 1}
 PATIENCE = 3
+REST = timedelta(minutes=30)
 TRIES = 3  # after this many runs without progress a link or a gap waits for --retry
 GAP = 1.0  # seconds between two works of one platform
 SPARE = 1024 ** 3  # bytes that stay free on the disk
@@ -40,8 +42,8 @@ class Wish(NamedTuple):
     collection: Optional[str] = None
 
 
-def now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def now(later: timedelta = timedelta()) -> str:
+    return (datetime.now(timezone.utc) + later).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def settled(entry: Dict[str, Any], source: str) -> bool:
@@ -270,8 +272,8 @@ class Run:
             if gone:
                 row.update(status="unavailable", reason=known["reason"], message=known.get("message"))
                 return
-            if self.refusals.get(work.platform, 0) >= PATIENCE:
-                row.update(status="remaining", reason="resting", message=f"{reader.NAME}连续拒绝，这次先停下它。")
+            if library.resting.get(work.platform, "") > now() and not self.wish.again:
+                row.update(status="remaining", reason="resting")
                 return
         if self.stopped or self.worked >= self.limit or time.monotonic() >= self.deadline:
             row.update(status="remaining")
@@ -308,6 +310,7 @@ class Run:
             return
         post = retry(lambda: reader.read(target, session))
         self.refusals[platform] = 0
+        library.resting.pop(platform, None)
         keys = list(dict.fromkeys([target.key, f"{platform}:{post.id}", work.key, *(f"{platform}:{name}" for name in post.aliases)]))
         folder, remarks = store(library, session, platform, post, keys, folder or library.find(*keys), self.wish)
         for key in keys:
@@ -330,6 +333,9 @@ class Run:
     def _refused(self, work: Work, row: Dict[str, Any], exc: SaveError) -> None:
         weight = REFUSALS.get(exc.code, 0)
         self.refusals[work.platform] = self.refusals.get(work.platform, 0) + weight if weight else 0
+        if self.refusals[work.platform] >= PATIENCE:
+            self.library.resting[work.platform] = now(REST)
+            self.refusals[work.platform] = 0
         if weight < 2 and exc.code not in TRANSIENT:
             source, old = recorded(work.url), self.library.unavailable.get(work.key, {})
             self.library.unavailable[work.key] = {

@@ -117,6 +117,12 @@ class CommandTests(ArchiveCase):
                 self.assertEqual(self.run_cli(*argv, code=2)["error"], code)
         self.assertFalse(self.library.exists())
 
+    def test_a_file_that_cannot_be_written_is_explained(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        with patch.object(Library, "publish", side_effect=PermissionError(13, "in use")):
+            self.assertEqual(self.save(DOUYIN, code=2)["error"], "write_failed")
+        self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
+
     def test_links_from_standard_input(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
         with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(("\ufeff" + DOUYIN).encode()))):
