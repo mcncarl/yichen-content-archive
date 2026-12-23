@@ -114,9 +114,9 @@ def _parts(path: Path) -> Tuple[int, Dict[bytes, Tuple[int, int]]]:
 
 
 def _whole(path: Path) -> bool:
-    """Whether an MP4 has its table of contents and all it announces. For files that came without a size."""
+    """Whether an MP4 has its table of contents, its pictures and all it announces. For files that came without a size."""
     total, parts = _parts(path)
-    return b"moov" in parts and all(end <= total for _, end in parts.values())
+    return {b"moov", b"mdat"} <= set(parts) and all(end <= total for _, end in parts.values())
 
 
 def mute(path: Path) -> bool:
@@ -189,8 +189,8 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
                smaller: Sequence[str] = (), settle: bool = False) -> Path:
     """Stream one MP4 into place. A broken transfer starts over, and half a file never stays behind.
 
-    The urls lead to the same file. A smaller version is taken when that file exceeds the limit, and with settle also when
-    it cannot be had at all.
+    The urls lead to the same file. A smaller version is taken when that file exceeds the limit or is refused. When it was
+    only the connection that failed, another run may have more luck, and settle says that this is that run.
     It stops a minute after the deadline of the run, before the caller of this program loses patience and kills it.
     """
     partial, most = path.with_name(path.name + ".part"), megabytes * 1024 ** 2
@@ -227,7 +227,7 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
                 _any(version, stream, deadline)
                 break
             except SaveError as exc:
-                if not left or exc.code == "out_of_time" or (exc.code != "video_too_large" and not settle):
+                if not left or exc.code == "out_of_time" or (exc.code in TRANSIENT and not settle):
                     raise
         os.replace(partial, path)
         return path

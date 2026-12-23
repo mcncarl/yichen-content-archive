@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import __version__, companions, media
 from .files import SaveError, digest, document, free_name, replace_text, text_digest, with_name
-from .library import Library, local_day
+from .library import Library, local_day, silent
 from .net import TRANSIENT, Session, recorded, retry
 from .posts import Post, Work, headline
 from .readers import READERS, follow, identify, ready
@@ -123,12 +123,6 @@ def gaps(facts: Dict[str, Any]) -> List[str]:
     return found
 
 
-def silent(facts: Dict[str, Any]) -> bool:
-    """Whether an engine has listened to every video and heard nobody speak. That is an answer, nothing is missing."""
-    gap, count = facts.get("transcript_gap") or {}, len(facts["videos"])
-    return not facts.get("transcript") and gap.get("reason") == "no_speech" and gap.get("videos", count) >= count
-
-
 def _mark(url: str) -> str:
     """The part of a file's address that stays while hosts, signatures and sizes change."""
     clip = re.search(r"/(?:ext_tw_video|amplify_video)/(\d+)/", url)  # below this number X gives every quality its own name
@@ -153,10 +147,11 @@ def _records(old: Dict[str, Any], place: Path, kind: str, urls: List[str], wante
         had = [(marks[0], had[0][1], had[0][2])]
     found, used = [], set()
     for index, (url, mark) in enumerate(zip(urls, marks), 1):
-        # Two different files under one mark mean that the mark says nothing. Then a new download is the safe way.
-        same = {path for other, _, path in had if other == mark}
+        # Two different files under one mark mean that the mark says nothing. Then a new download is the safe way. Only the
+        # number of a clip on X is certain. Of several copies the first one will do.
+        same = list(dict.fromkeys(path for other, _, path in had if other == mark))
         alike = {recorded(other) for other, its in zip(urls, marks) if its == mark}
-        path = next(iter(same)) if len(same) == 1 and len(alike) == 1 else None
+        path = same[0] if same and (mark.isdigit() or len(same) == len(alike) == 1) else None
         used.add(path)
         name = f"images/{index:03d}" if kind == "images" else "video" if len(urls) == 1 else f"video-{index}"
         found.append({"index": index, "source": recorded(url), **(
@@ -278,7 +273,7 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Opt
                 raise SaveError("no_speech", "没有识别出人声。", started=asked)
     except SaveError as exc:
         failed = exc
-        if exc.code in OPEN and engine != "whisper" and (asked or exc.details.get("started")):
+        if exc.code in OPEN | {"video_too_large"} and engine != "whisper" and (asked or exc.details.get("started")):
             exc.code = "paid_run_interrupted"  # some of it was paid for already
     facts["transcript_gap"] = {"reason": failed.code, "engine": engine, "videos": len(facts["videos"]), **_numbers(failed, wish)} if failed and not texts and not earlier else None
     text = None

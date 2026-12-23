@@ -93,7 +93,7 @@ class VideoTests(MediaCase):
 
     def test_a_file_that_was_cut_off_without_a_word_is_not_kept(self):
         """No size was announced and the connection simply ended. Only the file itself can tell."""
-        for cut in (100, len(MP4) - 20, 30):
+        for cut in (100, len(MP4) - 20, 30, len(MP4) - 4104):  # the last one ends exactly before the pictures
             with self.subTest(bytes=cut):
                 self.fails({"snssdk.com": Answer(MP4[:cut], kind="video/mp4", Content_Length=None)}, "incomplete_download")
         self.assertEqual(self.fetch({"snssdk.com": Answer(MP4, kind="video/mp4", Content_Length=None)}).read_bytes(), MP4)

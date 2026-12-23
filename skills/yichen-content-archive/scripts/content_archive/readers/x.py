@@ -138,6 +138,12 @@ def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], List[str]]
     return found
 
 
+def _clip(url: str) -> str:
+    """What stays the same for every quality of one video."""
+    found = re.search(r"/(?:ext_tw_video|amplify_video)/(\d+)/", url)
+    return found[1] if found else url
+
+
 def _versions(found: List[Tuple[Any, str]]) -> List[str]:
     """The MP4 versions of one video, best first. Above 720p X spends 80 MB a minute, and in 4K 190, so those are left out
     as long as there is something else."""
@@ -149,24 +155,51 @@ def _versions(found: List[Tuple[Any, str]]) -> List[str]:
     return [url for url in ordered if height(url) <= 720] or ordered[-1:]
 
 
-# Not a web page and no place in the text: a script, a mail address, a path among the reader's own files.
-_ASTRAY = r"(?!https?://|#)"
+_FENCE = re.compile(r"((?: {0,3}>)*) {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$")
+_ASTRAY = r"(?=\s*(?:(?!https?://|#)\S|$))"  # neither a web page nor a place in the text: a script, or a path among the reader's own files
+
+
+def _harmless(line: str) -> str:
+    """A line of text without HTML. What would link to anything but a web page gets a backslash and stays readable."""
+    line = plain(re.sub(r"\]\(\s*<(https?://[^>\s]{1,2000})>", r"](\1", line))
+    line = re.sub(r"\]\(" + _ASTRAY, r"]\\(", line)
+    # A footnote is no link. One of a single word is, for programs that know no footnotes.
+    return re.sub(r"(\[\^[^\]\s]{1,60}\]:(?=[ \t]*\S{0,300}[^\s\\][ \t]+[^\s\"'(]))|\]:" + _ASTRAY, lambda found: found[1] or "]\\:", line)
 
 
 def _defused(markdown: str) -> str:
-    """Markdown a stranger wrote. Outside code its HTML and its links to anything but a web page become plain text.
-    Nothing is thrown away, since what looks like a link is often none."""
-    lines, inside = [], None
+    """Markdown a stranger wrote, with every line of text made harmless. Nothing is thrown away.
+
+    Every block of code is written anew at the left edge, with a fence of its own. Programs disagree about where a block
+    ends that stands in a quote or a list, and what one of them takes for code would be live in the other.
+    """
+    lines: List[str] = []
+    code: List[str] = []
+    sign, level, kind = "", 0, ""
+
+    def close() -> None:
+        mark = fence("\n".join(code), 3)
+        lines.extend([mark + kind, *code, mark])
+        code.clear()
+
     for line in markdown.splitlines():
-        mark = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
-        if inside is None and not mark:
-            line = plain(re.sub(r"\]\(\s*<(https?://[^>\s]+)>", r"](\1", line))
-            line = re.sub(r"\]\((?=\s*" + _ASTRAY + r"\S)", r"]\\(", line)
-            line = re.sub(r"^(\s{0,3})(?=\[(?!\^)[^\]]+\]:\s*(?:" + _ASTRAY + r"\S|$))", r"\1\\", line)
-        elif mark and (inside is None or (mark[1][0] == inside[0] and len(mark[1]) >= len(inside))):
-            inside = mark[1] if inside is None else None
-        lines.append(line)
-    return "\n".join(lines) + (f"\n{inside}" if inside else "")
+        found = _FENCE.match(line)
+        depth = (re.match(r"(?: {0,3}>)*", line) or [""])[0].count(">")
+        if sign and depth < level:  # the quote is over, and its code with it
+            close()
+            sign = ""
+        if sign and found and depth == level and (found[2] or found[4]).startswith(sign) and not (found[3] or found[5] or "").strip():
+            close()
+            sign = ""
+        elif sign:
+            code.append(re.sub(r"^(?: {0,3}>){%d} ?" % level, "", line) if level else line)
+        elif found:
+            sign, level, kind = found[2] or found[4], depth, (re.match(r"[\w+#.-]*", (found[3] or found[5] or "").strip()) or [""])[0]
+        else:
+            lines.append(_harmless(line))
+    if sign:
+        close()
+    return "\n".join(lines)
 
 
 def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tuple[Optional[str], List[str]]],
@@ -312,7 +345,8 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
         parts.append((f"https://x.com/{handle or 'i'}/status/{row['id']}", _single(row, problems, videos)))
         for one in (row, row.get("quote")):  # videos of a quoted post belong to the picture
             clips, stills = _videos(one) if isinstance(one, dict) else ([], [])
-            videos.extend(clips)
+            there = {_clip(versions[0]) for versions in videos}  # often the very same video
+            videos.extend(versions for versions in clips if _clip(versions[0]) not in there)
             covers.extend(stills)
     body = joined(parts)
     images = list(dict.fromkeys(re.findall(r"!\[[^\]\n]{0,300}\]\((https://pbs\.twimg\.com/[^)\s]+)\)", body)))

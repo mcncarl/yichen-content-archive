@@ -164,6 +164,35 @@ class RepeatedRunTests(ArchiveCase):
         self.assertEqual((row["status"], [url for url in wire.urls if "video.twimg" in url]), ("saved", []))
         self.assertEqual([name for name in self.files(row) if name.endswith(".mp4")], ["video-1.mp4", "video-2.mp4"])
 
+    def test_one_video_is_stored_once_however_often_the_post_shows_it(self):
+        def formats(size, name):
+            return [{"url": "", "formats": [{"container": "mp4", "bitrate": 2176000, "url": f"https://video.twimg.com/amplify_video/1111111111111111111/vid/avc1/{size}/{name}.mp4"}]}]
+        status = x_status(media={"photos": [{"url": "https://pbs.twimg.com/media/a.jpg"}], "videos": formats("1280x720", "FirstFileName")},
+                          quote={"id": "42", "text": "原帖", "author": {"screen_name": "q"}, "media": {"videos": formats("640x360", "SecondFileName")}})
+        online(self, {"fxtwitter": x_answer(status), "video.twimg.com": clip(), "pbs.twimg.com": ConnectionResetError(54, "reset")})
+        row = self.save(X)["items"][0]
+        self.assertEqual([name for name in self.files(row) if name.endswith(".mp4")], ["video.mp4"])
+        # An earlier version kept two copies. Reading the post again must not add a third.
+        folder = self.library / row["path"]
+        facts = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+        (folder / "video-2.mp4").write_bytes(MP4)
+        facts["videos"].append({"index": 2, "source": "https://video.twimg.com/amplify_video/1111111111111111111/vid/avc1/1920x1080/OldName.mp4", "path": "video-2.mp4"})
+        (folder / "metadata.json").write_text(json.dumps(facts), encoding="utf-8")
+        for _ in range(3):
+            self.save(X, "--retry")
+            with self.minutes_later(60 * 25):
+                self.save(X, "--retry")
+        self.assertEqual([name for name in self.files(row) if name.endswith(".mp4")], ["video-2.mp4", "video.mp4"])
+
+    def test_a_clear_refusal_leads_to_the_smaller_video_at_once(self):
+        play = "https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=0"
+        item = {"duration": 9000, "play_addr": {"url_list": [play]}, "cover": {"url_list": []}}
+        for refusal in (page("", status=404), page("<html>")):
+            with self.subTest(status=refusal.status):
+                self.library = self.root / f"kept-{refusal.status}"
+                online(self, {"iesdouyin.com": lambda: douyin(video=item), "ratio=720p": refusal, "ratio=540p": clip()})
+                self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "saved": 1})
+
     def test_a_hiccup_is_no_reason_for_a_worse_video_until_it_happens_again(self):
         play = "https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=0"
         item = {"duration": 9000, "play_addr": {"url_list": [play]}, "cover": {"url_list": []}}

@@ -130,6 +130,15 @@ test("Xiaohongshu: recycled rows keep their token, the hidden link and the other
   assert.ok(!got.links.some((link) => /OTHER|share=/.test(link)));
 });
 
+test("Xiaohongshu: the page itself knows whether more is to come", async () => {
+  const state = (more) => xiaohongshu.replace("<script>", `<script>window.__INITIAL_STATE__ = {user: {noteQueries: {_rawValue: [{hasMore: true}, {_value: {hasMore: ${more}}}]}}};`);
+  const url = `https://www.xiaohongshu.com/user/profile/${"a".repeat(24)}?tab=fav&subTab=note`;
+  const cut = await visit(url, state(true), {download: false});
+  assert.deepEqual([cut.status, cut.count], ["stopped", 57]);
+  assert.match(cut.message, /可能还不全/);
+  assert.equal((await visit(url, state(false), {download: false})).status, "done");
+});
+
 test("Xiaohongshu: notes of the tab before, still sliding out at the start, are no favourites", async () => {
   // The strip starts to move when the script does.
   const sliding = xiaohongshu.replace("left:-1300px", "left:0").replace("<script>", `<script>let state;

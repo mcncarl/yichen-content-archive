@@ -36,6 +36,11 @@
         return {id: found[1].toLowerCase(), link: `https://www.xiaohongshu.com/explore/${found[1].toLowerCase()}${kept.size === 0 ? "" : "?" + kept}`,
           weak: !kept.get("xsec_token")};
       },
+      // The page keeps a note for every tab whether more is to come. The favourites are the second one.
+      more() {
+        const raw = (value) => value?._rawValue ?? value?._value ?? value;
+        return raw(raw(window.__INITIAL_STATE__?.user?.noteQueries)?.[1])?.hasMore;
+      },
       expected: () => [...document.querySelectorAll("div,span")].filter((e) => !e.children.length && shown(e))
         .map((e) => /^笔记\s*[・·]\s*(\d+)$/.exec(e.textContent.trim())).find(Boolean)?.[1],
     },
@@ -53,7 +58,8 @@
       },
       // When the next part does not load, the list ends with a cell that holds no post but a button, in any language.
       again() {
-        const last = [...document.querySelectorAll('[data-testid="cellInnerDiv"]')].pop();
+        const column = document.querySelector('[data-testid="primaryColumn"]') || document;
+        const last = [...column.querySelectorAll('[data-testid="cellInnerDiv"]')].pop();
         return last && !last.querySelector("article") && last.querySelector("button");
       },
     },
@@ -215,9 +221,9 @@
         break;
       }
     }
-    const unsure = state.status === "running" && found.size && site.end && !over();
+    const unsure = state.status === "running" && found.size && (site.end ? !over() : site.more?.() === true);
     if (state.status === "running") state.status = unsure ? "stopped" : "done";
-    const how = unsure ? "已滚到底，但页面没有写“没有更多”，可能还不全" : state.status === "done" ? "已滚到底" : why + "清单不完整";
+    const how = unsure ? `已滚到底，但页面${site.end ? "没有写“没有更多”" : "说后面还有"}，可能还不全` : state.status === "done" ? "已滚到底" : why + "清单不完整";
     const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";
     state.message = found.size ? `${how}，共 ${found.size} 条${all}`
       : why ? why + "还没有收集到作品" : "没有找到作品，请确认已经登录、收藏已经显示出来";

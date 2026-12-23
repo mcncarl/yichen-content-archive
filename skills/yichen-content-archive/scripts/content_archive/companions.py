@@ -56,7 +56,8 @@ def _report(text: str) -> Dict[str, Any]:
 
 
 # Whisper has learnt from subtitle files. When nobody speaks, it writes what often stands at their ends.
-_CREDITS = re.compile(r"(?:中文)?字幕(?:志愿者|组|提供|制作|by)[ ：:]+\S{1,12}|(?:作词|作曲|编曲)[ ：:]+\S{1,8}|.*(?:明镜与点点|Amara\.org).*", re.I)
+_CREDITS = re.compile(r"(?:中文)?字幕(?:(?:志愿者|组|提供|制作)[ ：:]+|\s*by\s*)\S{1,12}|(?:(?:作词|作曲|编曲)[ ：:]+\S{1,8}\s*)+"
+                      r"|(?:谢谢|感谢)(?:大家)?(?:的)?(?:观看|收看)|.*(?:明镜与点点|Amara\.org).*", re.I)
 
 
 def _heard(text: str) -> str:

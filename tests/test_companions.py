@@ -155,7 +155,8 @@ class SpeechTests(SpeechCase):
 
     def test_what_a_machine_writes_when_nobody_speaks_is_no_transcript(self):
         """All of this was seen in one real list of 146 videos, most of them with music."""
-        for heard in ("字幕志愿者 李宗盛", "中文字幕志愿者 李宗盛\n" * 11, "作词 李宗盛\n抖音", "得音", "Ding", "《小鸟》\n" * 814, "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "我看你了\n" * 16):
+        for heard in ("字幕志愿者 李宗盛", "中文字幕志愿者 李宗盛\n" * 11, "作词 李宗盛\n抖音", "得音", "Ding", "《小鸟》\n" * 814, "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "我看你了\n" * 16,
+                      "字幕by索兰娅", "作词 李宗盛 作曲 李宗盛", "谢谢观看", "感谢大家的观看"):
             with self.subTest(heard=heard[:12]):
                 self.assertEqual(companions._heard(heard), "")
         for heard in ("生日快乐", "谢谢大家", "字幕组是怎么工作的，今天聊聊", "作词 这件事我想了很久才敢开口讲", "OK let's go"):
@@ -230,6 +231,33 @@ class SpeechTests(SpeechCase):
         row = self.save(later, "--transcribe", "whisper")["items"][0]
         self.assertIn("现在有人说话了", self.item(row)[0])
         self.assertNotIn("speech", row)
+
+    def test_silence_noted_by_an_earlier_version_counts_for_one_video(self):
+        """It wrote "no speech" for a post when the first of its videos had none, and did not say how many it had heard."""
+        self.install(text="第二个视频里说的话")
+        for count, missing in ((1, []), (2, ["transcript:no_speech"])):
+            with self.subTest(videos=count):
+                self.library = self.root / f"old-{count}"
+                media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in range(count)]}
+                online(self, {"fxtwitter": x_answer(x_status(media=media)), "video.twimg.com": clip()})
+                row = self.save(X)["items"][0]
+                path = self.library / row["path"] / "metadata.json"
+                facts = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps({**facts, "missing": ["transcript:no_speech"], "transcript_gap": {"reason": "no_speech", "engine": "whisper"}}), encoding="utf-8")
+                self.run_cli("save", X)
+                self.assertIn("| 视频、没有人声 |" if count == 1 else "| 视频、有缺失 |", (self.library / "index.md").read_text(encoding="utf-8"))
+                out = self.save(X, "--transcribe", "whisper")
+                self.assertEqual("第二个视频里说的话" in (self.library / row["path"] / "content.md").read_text(encoding="utf-8"), count == 2, out)
+
+    def test_a_paid_engine_does_not_hear_the_first_video_again_for_the_sake_of_the_second(self):
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2)]}
+        online(self, {"fxtwitter": x_answer(x_status(media=media)), "/1.mp4": clip(), "/2.mp4": lambda: clip(Content_Length=str(700 * 1024 ** 2))})
+        self.install(code=1, error={"category": "empty_transcript"})
+        words = (X, "--media", "images", "--transcribe", "stepfun")
+        self.save(*words)
+        calls = len(self.calls())
+        self.save(*words, "--max-video", "900")
+        self.assertEqual(len(self.calls()), calls)
 
     def test_a_foreign_video_is_not_forced_into_chinese(self):
         self.install()
@@ -321,7 +349,7 @@ class SpeechTests(SpeechCase):
     def test_a_thread_that_grew_has_words_missing(self):
         self.install()
         media = {"videos": [{"url": "https://video.twimg.com/1.mp4", "formats": []}]}
-        first, second = x_status("1000000001", media=media), x_status("1000000002", media={**media, "photos": [{"url": "https://pbs.twimg.com/a.jpg"}]})
+        first, second = x_status("1000000001", media=media), x_status("1000000002", media={"videos": [{"url": "https://video.twimg.com/2.mp4", "formats": []}]})
         wire = online(self, {"fxtwitter": x_answer(first, wanted="1000000001"), "twimg.com": clip()})
         link = "https://x.com/someone/status/{}".format
         self.save(link(1000000001), "--transcribe", "whisper")
