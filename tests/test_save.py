@@ -151,6 +151,27 @@ class RepeatedRunTests(ArchiveCase):
         self.save(DOUYIN, "--retry")
         self.assertTrue(wire.seen)
 
+    def test_a_video_is_known_again_when_its_best_version_has_another_name(self):
+        def post(size, *names):
+            videos = [{"url": "", "formats": [{"container": "mp4", "bitrate": 2176000, "url": f"https://video.twimg.com/amplify_video/{n}111111111111111111/vid/avc1/{size}/{name}.mp4"}]}
+                      for n, name in enumerate(names, 1)]
+            return x_answer(x_status(media={"photos": [{"url": "https://pbs.twimg.com/media/a.jpg"}], "videos": videos}))
+        online(self, {"fxtwitter": post("1280x720", "NameOfTheFirstFile", "NameOfTheSecondOne"), "video.twimg.com": clip(), "pbs.twimg.com": ConnectionResetError(54, "reset")})
+        row = self.save(X)["items"][0]
+        self.assertEqual(row["missing"], ["images:1:network_error"])
+        wire = online(self, {"fxtwitter": post("1268x720", "AnotherLongFileName", "YetAnotherFileName"), "pbs.twimg.com": picture()})
+        row = self.save(X)["items"][0]
+        self.assertEqual((row["status"], [url for url in wire.urls if "video.twimg" in url]), ("saved", []))
+        self.assertEqual([name for name in self.files(row) if name.endswith(".mp4")], ["video-1.mp4", "video-2.mp4"])
+
+    def test_a_hiccup_is_no_reason_for_a_worse_video_until_it_happens_again(self):
+        play = "https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=0"
+        item = {"duration": 9000, "play_addr": {"url_list": [play]}, "cover": {"url_list": []}}
+        answers = {"iesdouyin.com": lambda: douyin(video=item), "ratio=720p": ConnectionResetError(54, "reset"), "ratio=540p": clip()}
+        online(self, answers)
+        self.assertEqual(self.save(DOUYIN)["items"][0]["missing"], ["videos:1:network_error"])
+        self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "saved": 1})
+
     def test_a_too_large_video_waits_for_a_higher_limit(self):
         huge = lambda: clip(Content_Length=str(700 * 1024 ** 2))
         wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA, "douyinvod.com": huge})
