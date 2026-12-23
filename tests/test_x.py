@@ -105,6 +105,12 @@ class XTests(unittest.TestCase):
         post = self.read(x_answer(x_status(article=essay)))
         self.assertEqual(post.body.split("\n\n"), ["可读", "🏅8,849", "[https://example.com/bot](https://example.com/bot)", "help@example.com"])
         self.assertEqual(post.notes, ["article:embed:LINK"])  # the last one, which leads to no page
+        essay = self.article(
+            [{"text": "写信给我", "entityRanges": at("3", 4)}, {"type": "atomic", "text": "卡片旁边的话", "entityRanges": at("2")}, {"type": "atomic", "text": "", "entityRanges": [], "data": {"kind": "chart"}}],
+            [("2", {"type": "LINK", "data": {"url": "https://example.com/bot"}}), ("3", {"type": "LINK", "data": {"url": "mailto:help@example.com?subject=x"}})])
+        post = self.read(x_answer(x_status(article=essay)))
+        self.assertEqual(post.body.split("\n\n"), ["写信给我（help@example.com）", "[https://example.com/bot](https://example.com/bot)", "卡片旁边的话"])
+        self.assertEqual(post.notes, ["article:embed:None"])  # an element with data that nobody understood
 
     def test_foreign_text_never_becomes_live_html(self):
         shown = TAG.replace("<", "&lt;")
@@ -118,16 +124,21 @@ class XTests(unittest.TestCase):
                               {"text": "点我", "entityRanges": [{"key": "2", "offset": 0, "length": 2}]}],
                              [("1", {"type": "MARKDOWN", "data": {"markdown": raw}}), ("2", {"type": "LINK", "data": {"url": "javascript:alert(2)"}})])
         body = self.read(x_answer(x_status(article=essay))).body
-        self.assertNotRegex(body, "<script|<iframe|javascript:|data:text")
+        self.assertNotRegex(body, r"<script|<iframe|\]\(\s*javascript:|(?m:^\s*\[c\]:)")
         self.assertIn("[b](https://ok.example)\n```html\n<b>code</b>\n```", body)  # code is shown, never run
         # A path without a host would point at the reader's own files.
         raw = "![图一](figure-04.png) ![图二](../../../.ssh/id.png \"x\") [段落](#two) [e]: ../notes.md\n[f]: /etc/hosts\n[g]: https://ok.example\n然后](说明) 完"
         essay = self.article([{"type": "atomic", "text": " ", "entityRanges": [{"key": "1", "offset": 0, "length": 1}]}], [("1", {"type": "MARKDOWN", "data": {"markdown": raw}})])
         body = self.read(x_answer(x_status(article=essay))).body
-        self.assertNotRegex(body, r"figure-04|\.ssh|/etc/hosts")
+        self.assertNotRegex(body, r"\]\((?!https?://|#)|(?m:^\[f\]:)")
         self.assertIn("[g]: https://ok.example", body)
-        self.assertIn("图一", body)
         self.assertIn("[段落](#two)", body)
+        # It is made harmless, not thrown away. What looks like a link is often none.
+        raw = "正文[^1]。\n[^1]: 数据来自 2025 年年报第 12 页\n[注意]: 先备份再升级\n[doc](<https://example.com/a>) f[i](x)"
+        essay = self.article([{"type": "atomic", "text": " ", "entityRanges": [{"key": "1", "offset": 0, "length": 1}]}], [("1", {"type": "MARKDOWN", "data": {"markdown": raw}})])
+        body = self.read(x_answer(x_status(article=essay))).body
+        for words in ("[^1]: 数据来自 2025 年年报第 12 页", "先备份再升级", "https://example.com/a", "f[i]", "(x)"):
+            self.assertIn(words, body)
 
     def test_refusals(self):
         cases = ((page("{}", status=404), "not_found"), (page("{}", status=401), "not_found"), (data({"code": 200, "status": {"type": "tombstone"}}), "not_found"), (page("", status=429), "rate_limited"),

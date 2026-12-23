@@ -8,6 +8,7 @@ as incomplete instead of passing for the full text.
 from __future__ import annotations
 
 import re
+import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..files import SaveError, fence, plain
@@ -79,7 +80,12 @@ def _inline(block: Dict[str, Any], entities: Dict[str, Any], problems: List[str]
         kind = entity.get("type") if isinstance(entity, dict) else None
         where, data = _range(value, table), (entity or {}).get("data")
         url = _text(data.get("url")) if isinstance(data, dict) else None
-        if kind in _HARMLESS or (url or "").lower().startswith("mailto:"):  # the text says it all
+        if kind in _HARMLESS:
+            continue
+        if (url or "").lower().startswith("mailto:"):
+            address = urllib.parse.unquote((url or "")[7:].partition("?")[0])
+            if where and address not in text:
+                spans.append((where[0], where[1], "", f"（{plain(address)}）"))
             continue
         url = url if url and re.match(r"https?://", url, re.I) else None
         if kind != "LINK" or not url or not where or any(s < where[1] and where[0] < e for s, e, _, _ in spans):
@@ -143,14 +149,20 @@ def _versions(found: List[Tuple[Any, str]]) -> List[str]:
     return [url for url in ordered if height(url) <= 720] or ordered[-1:]
 
 
+# Not a web page and no place in the text: a script, a mail address, a path among the reader's own files.
+_ASTRAY = r"(?!https?://|#)"
+
+
 def _defused(markdown: str) -> str:
-    """Markdown a stranger wrote. Outside code it loses HTML, and links that lead to anything but a web page."""
+    """Markdown a stranger wrote. Outside code its HTML and its links to anything but a web page become plain text.
+    Nothing is thrown away, since what looks like a link is often none."""
     lines, inside = [], None
     for line in markdown.splitlines():
         mark = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
         if inside is None and not mark:
-            line = re.sub(r"(\]\(\s*)(?!https?://|#)[^)\s]+", r"\1", plain(line))
-            line = re.sub(r"^(\s{0,3}\[[^\]]+\]:)\s*(?!https?://)\S.*", r"\1", line)
+            line = plain(re.sub(r"\]\(\s*<(https?://[^>\s]+)>", r"](\1", line))
+            line = re.sub(r"\]\((?=\s*" + _ASTRAY + r"\S)", r"]\\(", line)
+            line = re.sub(r"^(\s{0,3})(?=\[(?!\^)[^\]]+\]:\s*(?:" + _ASTRAY + r"\S|$))", r"\1\\", line)
         elif mark and (inside is None or (mark[1][0] == inside[0] and len(mark[1]) >= len(inside))):
             inside = mark[1] if inside is None else None
         lines.append(line)
@@ -188,8 +200,10 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tu
             parts.append(_defused(data["markdown"].strip()))
         else:
             problems.append("embed:" + str(kind)[:30])
-    if not parts and _text(block.get("text")):
+    if _text(block.get("text")):
         parts.append(plain(_text(block["text"])))
+    if not parts and not block.get("entityRanges") and block.get("data"):
+        problems.append("embed:None")
     return "\n\n".join(parts)
 
 

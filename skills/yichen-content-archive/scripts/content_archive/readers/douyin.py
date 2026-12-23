@@ -35,9 +35,12 @@ def read(work, session):
                 return _post(work, item)
         for row in rows(dig(info, "filter_list")):
             if str(row.get("aweme_id")) == work.id:
-                if "article" in str(row.get("filter_reason")):  # alive, but only the app and signed-in pages show the text
+                why = str(row.get("filter_reason") or "")
+                if "article" in why:  # alive, but only the app and signed-in pages show the text
                     raise SaveError("unsupported", "这是抖音的“文章”，不登录读不到正文，存不了。")
-                raise SaveError("not_found", "这条抖音已删除、设为私密或不公开。")
+                if re.search("self_see|not_exist|delete|private|friend|audit|review", why, re.I) or not why:
+                    raise SaveError("not_found", "这条抖音已删除、设为私密或不公开。")
+                raise SaveError("not_available", f"抖音没有给出这条作品，它写的原因是 {clean(why[:60])}。")
     raise SaveError("unexpected_response", "抖音的分享页里没有这条作品，页面可能改版了，也可能这次没有放行。")
 
 
@@ -45,9 +48,9 @@ def _post(work, item):
     images = [found for row in rows(item.get("images")) for found in [addresses(row.get("url_list"))] if found]
     video, stats = item.get("video") or {}, item.get("statistics") or {}
     clips = addresses(dig(video, "play_addr", "url_list"))
-    # A second line of the site and the next smaller picture. Now and then the first address ends at a server that does not answer.
+    # Now and then the first address ends at a server that does not answer. The site has a second line and a smaller picture.
     lighter = [url for url in (re.sub(r"([?&]ratio)=720p\b", r"\1=540p", clip) for clip in clips) if url not in clips]
-    clips = addresses(clips, [re.sub(r"([?&]line)=0\b", r"\1=1", url) for url in clips], lighter)
+    clips = addresses(clips, [re.sub(r"([?&]line)=0\b", r"\1=1", url) for url in clips])
     if not images and not clips:
         raise SaveError("unexpected_response", "抖音没有给出这条作品的视频或图片。")
     return Post(

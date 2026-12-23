@@ -94,8 +94,10 @@ def wordless(facts: Dict[str, Any], wish: Wish) -> bool:
     if words:
         return wish.again and incomplete(facts)
     reason = gap.get("reason")
-    if reason == "no_speech":  # an answer, not a failure. Only another engine may see it differently
-        return wish.again and gap.get("engine") != wish.engine
+    if reason == "no_speech":  # an answer, not a failure. Another engine may see it differently, and a thread may have grown
+        if silent(facts):
+            return wish.again and gap.get("engine") != wish.engine
+        return wish.again or wish.engine == "whisper"
     return (not reason or wish.again or reason in SETUP or (reason in OPEN and facts.get("tries", 0) < TRIES)
             or (reason == "video_too_large" and wish.megabytes > gap.get("megabytes", wish.megabytes))
             or (reason == "out_of_time" and wish.minutes > gap.get("minutes", wish.minutes)))
@@ -113,21 +115,24 @@ def gaps(facts: Dict[str, Any]) -> List[str]:
     for kind in ("images", "videos"):
         reasons = [row["missing"] for row in facts[kind] if row.get("missing", "not_requested") != "not_requested"]
         found += [f"{kind}:{len(reasons)}:{reasons[0]}"] if reasons else []
-    if incomplete(facts):
+    gap = facts.get("transcript_gap") if not facts.get("transcript") and not silent(facts) else None
+    if incomplete(facts) or (gap and gap["reason"] == "no_speech"):
         found.append("transcript:partial")
-    elif facts.get("transcript_gap") and not facts.get("transcript") and not silent(facts):
-        found.append("transcript:" + facts["transcript_gap"]["reason"])
+    elif gap:
+        found.append("transcript:" + gap["reason"])
     return found
 
 
 def silent(facts: Dict[str, Any]) -> bool:
-    """Whether an engine has listened and heard nobody speak. That is an answer, nothing is missing."""
-    return not facts.get("transcript") and (facts.get("transcript_gap") or {}).get("reason") == "no_speech"
+    """Whether an engine has listened to every video and heard nobody speak. That is an answer, nothing is missing."""
+    gap, count = facts.get("transcript_gap") or {}, len(facts["videos"])
+    return not facts.get("transcript") and gap.get("reason") == "no_speech" and gap.get("videos", count) >= count
 
 
 def _mark(url: str) -> str:
     """The part of a file's address that stays while hosts, signatures and sizes change."""
-    return max(re.split(r"[!~]", urllib.parse.urlsplit(url).path)[0].split("/"), key=len)
+    clip = re.search(r"/(?:ext_tw_video|amplify_video)/(\d+)/", url)  # below this number X gives every quality its own name
+    return clip[1] if clip else max(re.split(r"[!~]", urllib.parse.urlsplit(url).path)[0].split("/"), key=len)
 
 
 def _records(old: Dict[str, Any], place: Path, kind: str, urls: List[str], wanted: bool) -> List[Dict[str, Any]]:
@@ -223,13 +228,13 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
     try:
         if wish.media != "none":
             rows, older = facts["images"][:len(post.images)], facts["images"][len(post.images):]
-            facts["images"] = media.save_images(session, reader, [mirrors(url) for url in post.images], place, rows) + older
-            facts["cover"] = media.save_cover(session, reader, post.cover, place)
+            facts["images"] = media.save_images(session, reader, [mirrors(url) for url in post.images], place, rows, deadline) + older
+            facts["cover"] = media.save_cover(session, reader, post.cover, place, deadline)
         for row, url in zip(facts["videos"], post.videos) if wish.media == "all" else ():
             if not row.get("path"):
                 try:
                     row["path"] = media.save_video(session, reader, mirrors(url), place / (row["name"] + ".mp4"), wish.megabytes, deadline,
-                                                   post.smaller.get(url, [])).name
+                                                   post.smaller.get(url, []), settle=facts["tries"] > 1).name  # a hiccup gets a second run
                     del row["missing"], row["name"]  # not before, an interruption must leave its mark
                 except SaveError as exc:
                     row.update(missing=exc.code, **_numbers(exc, wish))
@@ -273,9 +278,9 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Opt
                 raise SaveError("no_speech", "没有识别出人声。", started=asked)
     except SaveError as exc:
         failed = exc
-        if exc.code == "out_of_time" and engine != "whisper" and exc.details.get("started"):
-            exc.code = "paid_run_interrupted"
-    facts["transcript_gap"] = {"reason": failed.code, "engine": engine, **_numbers(failed, wish)} if failed and not texts and not earlier else None
+        if exc.code in OPEN and engine != "whisper" and (asked or exc.details.get("started")):
+            exc.code = "paid_run_interrupted"  # some of it was paid for already
+    facts["transcript_gap"] = {"reason": failed.code, "engine": engine, "videos": len(facts["videos"]), **_numbers(failed, wish)} if failed and not texts and not earlier else None
     text = None
     if texts and not (failed and earlier and len("".join(texts)) <= len(_words(place, facts) or "")):  # half a transcript never replaces a longer one
         words = "\n\n".join(texts)

@@ -8,6 +8,7 @@ import http.cookiejar
 import json
 import os
 import re
+import select
 import socket
 import ssl
 import threading
@@ -92,9 +93,9 @@ def recorded(url: Any) -> str:
 class _Answer:
     """An answer on a connection that serves the next request once this one was read to its end."""
 
-    def __init__(self, response: http.client.HTTPResponse, url: str, leave: Callable[[bool], None]) -> None:
+    def __init__(self, response: http.client.HTTPResponse, url: str, line: http.client.HTTPConnection, leave: Callable[[bool], None]) -> None:
         self.status, self.headers, self.url = response.status, response.headers, url
-        self._response, self._leave = response, leave
+        self._response, self._line, self._leave = response, line, leave
 
     def read(self, size: int = -1) -> bytes:
         try:
@@ -107,6 +108,8 @@ class _Answer:
         response = self._response
         try:
             if not response.will_close and not response.isclosed() and response.length is not None and response.length < 65536:
+                if self._line.sock:
+                    self._line.sock.settimeout(2.0)
                 self.read()  # the rest of a redirect takes less time than a new connection
         except (OSError, http.client.HTTPException):
             pass
@@ -118,6 +121,14 @@ class _Answer:
 
     def __exit__(self, *_: Any) -> None:
         self.close()
+
+
+def _quiet(line: http.client.HTTPConnection) -> bool:
+    """Whether nothing came in on an idle connection. An unasked word is a farewell and never the next answer."""
+    try:
+        return line.sock is not None and not select.select([line.sock], [], [], 0)[0]
+    except (OSError, ValueError):
+        return False
 
 
 @lru_cache(maxsize=1)
@@ -149,20 +160,31 @@ class Session:
 
     def _connect(self, host: str, timeout: float) -> http.client.HTTPConnection:
         """A new connection. The proxy is the one Python finds in the environment or the system."""
-        proxy = None if urllib.request.proxy_bypass(host) else urllib.request.getproxies().get("https")
+        proxy = "" if urllib.request.proxy_bypass(host) else (urllib.request.getproxies().get("https") or "").strip()
         if not proxy:
             return http.client.HTTPSConnection(host, 443, timeout=timeout, context=_certificates())
-        parts = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
-        line = http.client.HTTPSConnection(parts.hostname or "", parts.port or 80, timeout=timeout, context=_certificates())
+        try:
+            parts = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
+            place, port = parts.hostname or "", parts.port or 80
+        except ValueError:
+            place, port = "", 0
+        if not place or parts.fragment:  # an unescaped # cuts the address short
+            raise SaveError("network_error", "代理地址看不懂，请检查 HTTPS_PROXY 或系统的代理设置。")
+        line = http.client.HTTPSConnection(place, port, timeout=timeout, context=_certificates())
         name = ":".join(urllib.parse.unquote(part or "") for part in (parts.username, parts.password))
         line.set_tunnel(host, 443, {"Proxy-Authorization": "Basic " + base64.b64encode(name.encode()).decode()} if parts.username else {})
         return line
 
     def _waiting(self, host: str) -> Optional[http.client.HTTPConnection]:
+        """An idle connection to this host. Those that waited for too long are closed, whichever host they lead to."""
         with self._lock:
+            now = time.monotonic()
+            for lines in self._idle.values():
+                while lines and now - lines[0][0] >= IDLE:
+                    lines.pop(0)[1].close()
             while self._idle.get(host):
-                since, line = self._idle[host].pop()
-                if time.monotonic() - since < IDLE:
+                line = self._idle[host].pop()[1]
+                if _quiet(line):
                     return line
                 line.close()
         return None
@@ -206,7 +228,7 @@ class Session:
                 return
             with self._lock:
                 self._idle.setdefault(host, []).append((time.monotonic(), line))
-        return _Answer(response, url, leave)
+        return _Answer(response, url, line, leave)
 
     def start(self, url: str, hosts: Tuple[str, ...], headers: Dict[str, str], data: Optional[bytes] = None,
               timeout: float = 20.0, follow: bool = True, onward: bool = False) -> Any:

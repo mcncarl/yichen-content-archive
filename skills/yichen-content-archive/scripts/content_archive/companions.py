@@ -56,19 +56,23 @@ def _report(text: str) -> Dict[str, Any]:
 
 
 # Whisper has learnt from subtitle files. When nobody speaks, it writes what often stands at their ends.
-_CREDITS = re.compile(r"(?:中文)?字幕(?:志愿者|组|提供|制作|by).{0,20}|(?:作词|作曲|编曲)[ ：:].{0,12}|.*(?:明镜与点点|Amara\.org).*", re.I)
+_CREDITS = re.compile(r"(?:中文)?字幕(?:志愿者|组|提供|制作|by)[ ：:]+\S{1,12}|(?:作词|作曲|编曲)[ ：:]+\S{1,8}|.*(?:明镜与点点|Amara\.org).*", re.I)
 
 
 def _heard(text: str) -> str:
     """A transcript of the local engine without its inventions, or nothing when no words are left: the credits of subtitle
     files, a syllable or two, and one line over and over, which is kept once with its number."""
-    lines, real = [], 0
+    lines, said, again = [], [], False
     # An older yichen-asr leaves the time code of a line in the text when the line before it was empty.
     for line, same in groupby(re.sub(r"^\d+ [\d:,.]{8,12} --> [\d:,.]{8,12} ?", "", row.strip()) for row in text.splitlines()):
         times = len(list(same))
         lines += [f"{line}（重复 {times} 次）"] if line and times > 2 else [line] * times
-        real += 0 if _CREDITS.fullmatch(line) else len(re.sub(r"\W", "", line))
-    return "\n".join(lines).strip() if real > 4 else ""
+        if line and not _CREDITS.fullmatch(line):
+            said.append(re.sub(r"\W", "", line))
+            again = again or times > 2
+    words = "".join(dict.fromkeys(said))
+    few = 2 if re.search(r"[\u4e00-\u9fff]", words) and not again else 4  # 生日快乐 is a sentence, 抖音 the jingle of the site
+    return "\n".join(lines).strip() if len(words) > few else ""
 
 
 def transcribe(source: Path, folder: Path, engine: str, title: str, language: str, seconds: float) -> Tuple[str, Dict[str, Any]]:

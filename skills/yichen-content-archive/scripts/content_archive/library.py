@@ -58,6 +58,8 @@ def _sound(facts: Any) -> Optional[Dict[str, Any]]:
         return None
     texts = ("title", "author", "published_at", "saved_at", "updated_at", "source", "kind")
     lists = ("keys", "missing", "collections", "limits", "posts", "content_sha256", "paragraphs")
+    if isinstance(facts.get("missing"), list):  # an earlier version counted silence among the gaps
+        facts = {**facts, "missing": [gap for gap in facts["missing"] if gap != "transcript:no_speech"]}
     if isinstance(facts.get("content_sha256"), str):
         facts = {**facts, "content_sha256": [facts["content_sha256"]]}
     return {**facts, **{name: facts[name] if isinstance(facts.get(name), str) else None for name in texts},
@@ -203,7 +205,8 @@ class Library:
             "source": facts.get("source"), "collections": facts.get("collections") or [], "images": sum(
                 bool(row.get("path")) for row in facts.get("images") or []),
             "videos": sum(bool(row.get("path")) for row in facts.get("videos") or []),
-            "transcript": bool(facts.get("transcript")), "no_speech": (facts.get("transcript_gap") or {}).get("reason") == "no_speech",
+            "transcript": bool(facts.get("transcript")), "no_speech": (facts.get("transcript_gap") or {}).get("reason") == "no_speech"
+            and "transcript:partial" not in (facts.get("missing") or []),
             "missing": facts.get("missing") or [], "path": folder,
         } for folder, facts in self.items.items()]
         return sorted(listed, key=lambda row: (row["published_at"] or row["saved_at"] or "", row["path"]), reverse=True)

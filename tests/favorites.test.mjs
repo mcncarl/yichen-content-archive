@@ -92,6 +92,7 @@ test("Douyin: the whole growing list with videos, picture posts and articles, no
   assert.equal(got.links[32], "https://www.douyin.com/article/7000000000000000032");  // listed, so that it can be reported
   assert.ok(!got.links.some((link) => /9999$|8888$/.test(link)));
   assert.equal(got.message, "已滚到底，共 146 条");
+  assert.equal(got.status, "done");
   assert.match(got.file, /^抖音收藏-\d{4}-\d\d-\d\d\.txt$/);
   assert.match(got.saved, /^# collection: 抖音收藏\n# exported: .*146 links, done\nhttps:/);
   assert.equal(got.asked.filter((url) => !url.startsWith("https://www.douyin.com/")).length, 0);
@@ -100,9 +101,26 @@ test("Douyin: the whole growing list with videos, picture posts and articles, no
 test("Douyin: a list that ends without saying so may lack something", async () => {
   const mute = douyin.replace('"暂时没有更多了"', '""');
   assert.notEqual(mute, douyin);
-  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", mute, {download: false});
-  assert.deepEqual([got.status, got.count], ["done", 146]);
-  assert.match(got.message, /可能还不全/);
+  const again = [];  // the button of the first run still says "没有更多" when the script is started once more
+  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", mute, {download: false}, async (page) => {
+    await page.waitForFunction(() => window.__contentArchive.status !== "running", null, {timeout: 20000});
+    again.push(await page.evaluate(() => window.__contentArchive.message));
+    await page.evaluate(script);
+    assert.equal(await page.locator("[data-content-archive]").count(), 1);
+  });
+  for (const message of [again[0], got.message]) assert.match(message, /没有写“没有更多”.*可能还不全/);
+  assert.deepEqual([got.status, got.count], ["stopped", 146]);  // nobody can call that complete
+});
+
+test("Douyin: a list that turns up late, or fills its frame late, is scrolled all the same", async () => {
+  for (const late of [
+    douyin.replace("  more(); box.onscroll", '  box.style.display = "none"; setTimeout(() => { box.style.display = ""; more(); }, 400); box.onscroll'),
+    douyin.replace("  more(); box.onscroll", '  list.innerHTML = \'<li style="height:220px"><a style="display:block;height:200px" href="/video/7000000000000000000">first</a></li>\'; setTimeout(() => { list.innerHTML = ""; more(); }, 400); box.onscroll'),
+  ]) {
+    assert.notEqual(late, douyin);
+    const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", late, {download: false});
+    assert.deepEqual([got.status, got.count], ["done", 146]);
+  }
 });
 
 test("Xiaohongshu: recycled rows keep their token, the hidden link and the other tab stay out", async () => {
@@ -205,6 +223,21 @@ test("X: a list that broke off is loaded on with the button of the page", async 
   assert.deepEqual([never.status, never.count], ["stopped", 60]);
   assert.match(never.message, /加载不出.*不完整/);
   assert.ok(clicks >= 3 && clicks <= 8, String(clicks));
+});
+
+test("X: a list that broke off is recognised in every language", async () => {
+  const strange = failing(2).replace("出错了。请尝试重新加载。", "Щось пішло не так.").replace("重试", "Повторити");
+  assert.notEqual(strange, failing(2));
+  assert.deepEqual([(await visit("https://x.com/i/history", strange, {download: false})).count], [83]);
+  const never = await visit("https://x.com/i/history", failing(1e9).replace("出错了。请尝试重新加载。", "Щось пішло не так.").replace("重试", "Повторити"), {download: false});
+  assert.deepEqual([never.status, never.count], ["stopped", 60]);
+});
+
+test("A check for robots right at the start is named as the reason", async () => {
+  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection",
+    '<body><div id="captcha_container" style="position:fixed;top:50px;width:380px;height:380px">verify</div></body>', {download: false});
+  assert.deepEqual([got.status, got.count], ["stopped", 0]);
+  assert.match(got.message, /验证/);
 });
 
 test("A check for robots ends the run instead of passing for the end of the list", async () => {

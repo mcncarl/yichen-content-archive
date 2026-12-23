@@ -51,6 +51,11 @@
         const found = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,20})/.exec(url.pathname);
         return found && {id: found[2], link: `https://x.com/${found[1]}/status/${found[2]}`};
       },
+      // When the next part does not load, the list ends with a cell that holds no post but a button, in any language.
+      again() {
+        const last = [...document.querySelectorAll('[data-testid="cellInnerDiv"]')].pop();
+        return last && !last.querySelector("article") && last.querySelector("button");
+      },
     },
   };
 
@@ -126,7 +131,9 @@
     return first;
   }
 
+  for (const earlier of document.querySelectorAll("[data-content-archive]")) earlier.remove();
   const badge = document.createElement("button");
+  badge.dataset.contentArchive = "";
   badge.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 14px;border:0;border-radius:8px;background:#111;color:#fff;font:14px/1.4 sans-serif;cursor:pointer";
   badge.onclick = () => (state.status === "running" ? state.stop() : badge.remove());
   const show = (text) => { badge.textContent = text; };
@@ -137,13 +144,13 @@
   const away = () => location.pathname !== start || (!options.anyPage && !site.here());
 
   // What the page says about its list stands in short lines of their own. A work may talk about errors as well.
-  const own = (e) => shown(e) && !e.closest(`${site.card},a`);
+  const own = (e) => shown(e) && !e.closest(`${site.card},a,[data-content-archive]`);
   const says = (words) => [...document.querySelectorAll("div,span,p,button")]
     .some((e) => !e.children.length && e.textContent.length < 60 && words.test(e.textContent) && own(e));
-  const trouble = () => says(/出错了|加载失败|点击重试|Something went wrong|Try reloading/i);
+  const trouble = () => Boolean(site.again?.()) || says(/出错了|加载失败|点击重试|Something went wrong|Try reloading/i);
   const loading = () => says(/^\s*(正在)?加载中/) || [...document.querySelectorAll("[role=progressbar]")].some(own);
   const over = () => Boolean(site.end) && says(site.end);
-  const retry = () => [...document.querySelectorAll("button,[role=button]")]
+  const retry = () => site.again?.() || [...document.querySelectorAll("button,[role=button]")]
     .find((e) => /^(重试|点击重试|重新加载|Retry|Try again)$/i.test(e.textContent.trim()) && own(e));
   // Behind a check for robots nothing loads any more. It is up to the user.
   const wall = () => [...document.querySelectorAll('iframe[src*="captcha" i],iframe[src*="verify" i],[id*="captcha" i],[class*="captcha" i]')]
@@ -180,7 +187,8 @@
       }
       state.message = "";
       const before = found.size, first = collect();
-      if (first && !list.contains(first)) [list, furthest] = [scroller(first), 0];
+      const holder = first ? scroller(first) : list;  // the frame of a list only scrolls once the list has outgrown it
+      if (holder !== list) [list, furthest] = [holder, 0];
       show(`内容归档：已收集 ${found.size} 条，点这里停止`);
       const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
       if (bottom && quiet) list.scrollTop -= Math.min(300, list.clientHeight / 2);  // some lists only load on a new arrival at the end
@@ -207,10 +215,12 @@
         break;
       }
     }
-    if (state.status === "running") state.status = "done";
-    const sure = state.status !== "done" || !site.end || over() ? "" : "，但页面没有写“没有更多”，可能还不全";
+    const unsure = state.status === "running" && found.size && site.end && !over();
+    if (state.status === "running") state.status = unsure ? "stopped" : "done";
+    const how = unsure ? "已滚到底，但页面没有写“没有更多”，可能还不全" : state.status === "done" ? "已滚到底" : why + "清单不完整";
     const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";
-    state.message = found.size ? `${state.status === "done" ? "已滚到底" : why + "清单不完整"}，共 ${found.size} 条${sure}${all}` : "没有找到作品，请确认已经登录、收藏已经显示出来";
+    state.message = found.size ? `${how}，共 ${found.size} 条${all}`
+      : why ? why + "还没有收集到作品" : "没有找到作品，请确认已经登录、收藏已经显示出来";
     show(`内容归档：${state.message}`);
     console.info("[内容归档] " + state.message);
     if (options.download && found.size) state.download();

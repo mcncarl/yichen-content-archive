@@ -15,7 +15,7 @@ from content_archive.files import SaveError
 
 from .test_readers import VTT
 from .test_save import any_douyin, works
-from .wire import DOUYIN, DOUYIN_MEDIA, X, ArchiveCase, clip, douyin, online, page, picture, x_answer, x_status
+from .wire import ArchiveCase, box, clip, DOUYIN, douyin, DOUYIN_MEDIA, online, page, picture, X, x_answer, x_status
 
 ASR = """import json, os, pathlib, sys
 args = dict(zip(sys.argv[1::2], sys.argv[2::2])) if not any(a.startswith("--title=") for a in sys.argv) else dict(
@@ -155,9 +155,12 @@ class SpeechTests(SpeechCase):
 
     def test_what_a_machine_writes_when_nobody_speaks_is_no_transcript(self):
         """All of this was seen in one real list of 146 videos, most of them with music."""
-        for heard in ("字幕志愿者 李宗盛", "中文字幕志愿者 李宗盛\n" * 11, "作词 李宗盛\n抖音", "得音", "Ding", "《小鸟》\n" * 814, "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"):
+        for heard in ("字幕志愿者 李宗盛", "中文字幕志愿者 李宗盛\n" * 11, "作词 李宗盛\n抖音", "得音", "Ding", "《小鸟》\n" * 814, "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "我看你了\n" * 16):
             with self.subTest(heard=heard[:12]):
                 self.assertEqual(companions._heard(heard), "")
+        for heard in ("生日快乐", "谢谢大家", "字幕组是怎么工作的，今天聊聊", "作词 这件事我想了很久才敢开口讲", "OK let's go"):
+            with self.subTest(heard=heard):
+                self.assertEqual(companions._heard(heard), heard)
         # An empty line of the subtitles leaves the time code of the next one in the text.
         self.assertEqual(companions._heard("大家好\n12 00:04:03,880 --> 00:04:06,120 今天讲定价\n再见"), "大家好\n今天讲定价\n再见")
         self.assertEqual(companions._heard("《小鸟》\n" * 73 + "75 00:02:01,000 --> 00:02:02,000 《小鸟》\n" + "《小鸟》\n" * 9), "")
@@ -172,8 +175,6 @@ class SpeechTests(SpeechCase):
         self.assertIn("字幕志愿者", text)  # nobody touches what was paid for
 
     def test_a_video_without_sound_keeps_nobody_from_the_others(self):
-        def box(name, body):
-            return (len(body) + 8).to_bytes(4, "big") + name + body
         mute = box(b"ftyp", b"mp42" * 4) + box(b"free", b"") + box(b"moov", box(b"trak", box(b"hdlr", b"\0" * 8 + b"vide" + b"\0" * 12))) + box(b"mdat", b"soun" * 50)
         loud = box(b"ftyp", b"mp42" * 4) + box(b"mdat", b"x" * 99) + box(b"moov", box(b"hdlr", b"vide") + box(b"hdlr", b"soun"))
         media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2, 3, 4)]}
@@ -196,6 +197,39 @@ class SpeechTests(SpeechCase):
         before = len(self.calls())
         row = self.save("https://x.com/someone/status/77", "--transcribe", "stepfun")["items"][0]
         self.assertEqual((row["status"], row["speech"], "paid_engine_used" in row, len(self.calls())), ("saved", "none", False, before))
+
+    def test_a_paid_engine_is_never_asked_again_by_itself(self):
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2)]}
+        for keep in ("images", "all"):
+            with self.subTest(media=keep):
+                self.library = self.root / ("paid-" + keep)
+                online(self, {"fxtwitter": x_answer(x_status(media=media)), "/1.mp4": clip(), "/2.mp4": ConnectionResetError(54, "reset")})
+                self.install(code=1, error={"category": "empty_transcript"})  # the first video was listened to, and paid for
+                row = self.save(X, "--media", keep, "--transcribe", "stepfun")["items"][0]
+                self.assertIn("transcript:paid_run_interrupted", row["missing"])
+                calls = len(self.calls())
+                for _ in range(3):
+                    self.save(X, "--media", keep, "--transcribe", "stepfun")
+                self.assertEqual(len(self.calls()), calls)
+
+    def test_a_thread_that_grew_is_listened_to_again(self):
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2)]}
+        first, second = x_status(media={"videos": media["videos"][:1]}), x_status("1234567891", media={"videos": media["videos"][1:]})
+        online(self, {"fxtwitter": x_answer(first), "video.twimg.com": clip()})
+        self.install(text="得音")
+        self.assertEqual(self.save(X, "--transcribe", "whisper")["items"][0]["speech"], "none")
+        online(self, {"fxtwitter": x_answer(first, second, wanted=second["id"]), "video.twimg.com": clip()})
+        later = "https://x.com/someone/status/1234567891"
+        row = self.save(later)["items"][0]
+        self.assertEqual((row["missing"], len(self.item(row)[1]["videos"])), (["transcript:partial"], 2))  # nobody has listened to the new one
+        self.assertIn("| 视频、有缺失 |", (self.library / "index.md").read_text(encoding="utf-8"))
+        self.install(text="现在有人说话了")
+        calls = len(self.calls())
+        self.save(later, "--transcribe", "stepfun")  # the first video would have to be paid for again
+        self.assertEqual(len(self.calls()), calls)
+        row = self.save(later, "--transcribe", "whisper")["items"][0]
+        self.assertIn("现在有人说话了", self.item(row)[0])
+        self.assertNotIn("speech", row)
 
     def test_a_foreign_video_is_not_forced_into_chinese(self):
         self.install()

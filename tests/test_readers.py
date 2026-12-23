@@ -35,7 +35,7 @@ class DouyinTests(ReaderCase):
         self.assertIn("playwm", post.videos[0])
         item = {"play_addr": {"url_list": ["https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=0"]}}
         post = self.read(DOUYIN, {"iesdouyin.com": douyin(video=item)})
-        self.assertEqual(post.mirrors, {post.videos[0]: ["https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=1", "https://aweme.snssdk.com/play?video_id=v&ratio=540p&line=0"]})
+        self.assertEqual(post.mirrors, {post.videos[0]: ["https://aweme.snssdk.com/play?video_id=v&ratio=720p&line=1"]})
         self.assertEqual(post.smaller, {post.videos[0]: ["https://aweme.snssdk.com/play?video_id=v&ratio=540p&line=0"]})
 
     def test_a_picture_post_keeps_every_picture_and_not_its_background_music(self):
@@ -47,6 +47,9 @@ class DouyinTests(ReaderCase):
     def test_deleted_blocked_and_changed_pages_are_told_apart(self):
         gone = router({"item_list": [], "filter_list": [{"aweme_id": "7000000000000000001", "filter_reason": "SYSTEM_ITEM_NOT_EXIST"}]})
         self.refuses(DOUYIN, {"iesdouyin.com": gone}, "not_found")
+        for why, code in (("status_self_see", "not_found"), ("status_audit_self_see", "not_found"), (None, "not_found"), ("something_new_low_version", "not_available")):
+            row = router({"item_list": [], "filter_list": [{"aweme_id": "7000000000000000001", "filter_reason": why}]})
+            self.refuses(DOUYIN, {"iesdouyin.com": row}, code)
         # A living article is filtered out as well, since the public page cannot show it. It must not pass for deleted.
         article = router({"item_list": [], "filter_list": [{"aweme_id": "7000000000000000001", "filter_reason": "long_article_low_version"}]})
         for link in (DOUYIN, DOUYIN.replace("video", "article")):

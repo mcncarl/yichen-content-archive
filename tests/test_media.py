@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from content_archive import media
 from content_archive.files import SaveError
@@ -90,6 +91,39 @@ class VideoTests(MediaCase):
         self.fails({"snssdk.com": Answer(large, kind="video/mp4", Content_Length=None)}, "video_too_large")  # no size was announced
         self.assertEqual(self.fetch({"snssdk.com": Answer(MP4, kind="application/octet-stream", Content_Length=None)}).read_bytes(), MP4)
 
+    def test_a_file_that_was_cut_off_without_a_word_is_not_kept(self):
+        """No size was announced and the connection simply ended. Only the file itself can tell."""
+        for cut in (100, len(MP4) - 20, 30):
+            with self.subTest(bytes=cut):
+                self.fails({"snssdk.com": Answer(MP4[:cut], kind="video/mp4", Content_Length=None)}, "incomplete_download")
+        self.assertEqual(self.fetch({"snssdk.com": Answer(MP4, kind="video/mp4", Content_Length=None)}).read_bytes(), MP4)
+
+    def test_no_new_attempt_begins_after_the_time_is_up(self):
+        clock = [1000.0]
+
+        def slow(*_):
+            clock[0] += 45
+            raise TimeoutError()
+        urls = [f"https://aweme.snssdk.com/{n}.mp4" for n in range(3)]
+        session, asked = self.session({}), []
+        with patch.object(media.time, "monotonic", side_effect=lambda: clock[0]), patch.object(session, "open", side_effect=lambda *a: asked.append(a[0]) or slow()):
+            with self.assertRaises(SaveError):
+                media.save_video(session, douyin, urls, self.folder / "video.mp4", 1, deadline=1000.0)
+            self.assertLessEqual(clock[0], 1000 + 60 + 45)
+            clock[0], asked[:] = 1000.0, []
+            rows = [{"index": n, "name": f"images/{n:03d}"} for n in range(1, 36)]
+            done = media.save_images(session, douyin, [[f"https://p3.douyinpic.com/{n}.webp"] for n in range(1, 36)], self.folder, rows, deadline=1000.0)
+        self.assertEqual({row["missing"] for row in done} - {"timeout"}, {"out_of_time"})
+        self.assertLess(len(asked), 12)
+
+    def test_a_lighter_version_after_a_failure_is_for_the_second_run(self):
+        answers = {"720p": ConnectionResetError(54, "reset"), "540p": clip()}
+        urls, lighter = ["https://aweme.snssdk.com/720p.mp4"], ["https://aweme.snssdk.com/540p.mp4"]
+        with self.assertRaises(SaveError) as caught:  # it may be there tomorrow
+            media.save_video(self.session(answers), douyin, urls, self.folder / "video.mp4", 1, smaller=lighter)
+        self.assertEqual(caught.exception.code, "network_error")
+        self.assertEqual(media.save_video(self.session(answers), douyin, urls, self.folder / "video.mp4", 1, smaller=lighter, settle=True).read_bytes(), MP4)
+
     def test_a_lighter_version_is_better_than_none(self):
         huge = Answer(b"", kind="video/mp4", Content_Length=str(700 * 1024 ** 2))
         size = lambda name: f"https://aweme.snssdk.com/{name}.mp4"
@@ -113,8 +147,16 @@ class PictureTests(MediaCase):
     def one(self, answer, url="https://p3.douyinpic.com/1.webp"):
         return media.fetch_image(self.session({"douyinpic.com": answer}), douyin, url)
 
-    def test_types_come_from_the_server_and_otherwise_from_the_bytes(self):
+    def test_types_come_from_the_bytes(self):
+        """What a server calls an image may be a page of it, all the more since files come from other networks as well."""
         self.assertEqual(self.one(picture()), (".png", PNG))
+        self.assertEqual(self.one(Answer(PNG, kind="image/jpeg"))[0], ".png")
+        for body in (b"<html><body>blocked</body></html>", b"{\"code\": 403}", b"plain", b"RIFF0000AVI ", b"\0\0\0\x18ftypmp42"):
+            with self.subTest(body=body[:8]), self.assertRaises(SaveError) as caught:
+                self.one(Answer(body, kind="image/jpeg"))
+            self.assertEqual(caught.exception.code, "unexpected_type")
+        for body, name in ((b"\0\0\0\x1cftypavif", ".avif"), (b"\0\0\0\x1cftypheic", ".heic"), (b"\0\0\0\x1cftypmif1", ".heic"), (b"GIF89a..", ".gif"), (b"\xff\xd8\xff\xe0", ".jpg")):
+            self.assertEqual(self.one(Answer(body, kind="image/webp"))[0], name)
         self.assertEqual(self.one(Answer(b"RIFF0000WEBP", kind="binary/octet-stream"))[0], ".webp")
         self.assertEqual(self.one(Answer(PNG, kind=None))[0], ".png")
         for answer, code in ((page("<html>"), "unexpected_type"), (Answer(b"<svg/>", kind="image/svg+xml"), "unexpected_type"), (Answer(b"plain", kind=None), "unexpected_type"),
