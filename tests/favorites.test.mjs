@@ -131,8 +131,10 @@ test("Xiaohongshu: recycled rows keep their token, the hidden link and the other
 });
 
 test("Xiaohongshu: notes of the tab before, still sliding out at the start, are no favourites", async () => {
-  const sliding = xiaohongshu.replace("left:-1300px", "left:0").replace("<script>",
-    '<script>setTimeout(() => { document.querySelector("a[href*=OTHER]").parentElement.style.left = "-1300px"; }, 30);');
+  // The strip starts to move when the script does.
+  const sliding = xiaohongshu.replace("left:-1300px", "left:0").replace("<script>", `<script>let state;
+    Object.defineProperty(window, "__contentArchive", {get: () => state, set(value) { state = value;
+      setTimeout(() => { document.querySelector("a[href*=OTHER]").parentElement.style.left = "-1300px"; }, 30); }});`);
   assert.notEqual(sliding, xiaohongshu);
   const got = await visit(`https://www.xiaohongshu.com/user/profile/${"a".repeat(24)}?tab=fav&subTab=note`, sliding, {download: false});
   assert.deepEqual([got.status, got.count, got.links.filter((link) => link.includes("OTHER")).length], ["done", 57, 0]);
