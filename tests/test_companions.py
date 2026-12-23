@@ -170,6 +170,32 @@ class SpeechTests(SpeechCase):
         text, _ = self.item(self.save(DOUYIN, "--transcribe", "stepfun", "--retry")["items"][0])
         self.assertIn("字幕志愿者", text)  # nobody touches what was paid for
 
+    def test_a_video_without_sound_keeps_nobody_from_the_others(self):
+        def box(name, body):
+            return (len(body) + 8).to_bytes(4, "big") + name + body
+        mute = box(b"ftyp", b"mp42" * 4) + box(b"free", b"") + box(b"moov", box(b"trak", box(b"hdlr", b"\0" * 8 + b"vide" + b"\0" * 12))) + box(b"mdat", b"soun" * 50)
+        loud = box(b"ftyp", b"mp42" * 4) + box(b"mdat", b"x" * 99) + box(b"moov", box(b"hdlr", b"vide") + box(b"hdlr", b"soun"))
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2, 3, 4)]}
+        online(self, {"fxtwitter": x_answer(x_status(media=media)), "/1.mp4": clip(mute), "/2.mp4": clip(loud), "/3.mp4": clip(loud), "/4.mp4": clip(loud)})
+        self.install()
+        real, calls = companions.transcribe, []
+
+        def second_is_music(*argv):
+            calls.append(argv)
+            if len(calls) == 2:
+                raise SaveError("no_speech", "x", started=True)
+            return real(*argv)
+        with patch.object(companions, "transcribe", side_effect=second_is_music):
+            row = self.save(X, "--transcribe", "stepfun")["items"][0]
+        text, facts = self.item(row)
+        self.assertEqual((len(calls), row["status"], "missing" in row, text.count("说了一句话")), (3, "saved", False, 2))
+        self.assertEqual(self.save(X, "--transcribe", "stepfun")["counts"], {"links": 1, "existing": 1})
+        # All of them silent: nothing is sent to a paid service, and nothing is lacking.
+        online(self, {"fxtwitter": x_answer(x_status("77", media={"videos": media["videos"][:1]})), "/1.mp4": clip(mute)})
+        before = len(self.calls())
+        row = self.save("https://x.com/someone/status/77", "--transcribe", "stepfun")["items"][0]
+        self.assertEqual((row["status"], row["speech"], "paid_engine_used" in row, len(self.calls())), ("saved", "none", False, before))
+
     def test_a_foreign_video_is_not_forced_into_chinese(self):
         self.install()
         video = {"videos": [{"url": "https://video.twimg.com/a.mp4", "formats": []}]}

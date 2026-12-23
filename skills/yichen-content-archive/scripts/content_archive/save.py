@@ -246,7 +246,7 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Opt
     """Add the words of every video of a stored work. A video that is not kept is fetched for the moment only. down is what
     an earlier work of this run has already found out about a transcription that is not set up."""
     facts, place, engine = {**library.items[folder], "run": library.run}, library.root / folder, wish.engine or ""
-    texts, record, failed, earlier = [], {}, None, facts.get("transcript")
+    texts, record, failed, earlier, asked = [], {}, None, facts.get("transcript"), False
     try:
         if down:
             raise down
@@ -258,9 +258,18 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Opt
         with tempfile.TemporaryDirectory(dir=place, prefix=".speech-") as spare:
             for row in facts["videos"]:
                 source = place / row["path"] if row.get("path") or fetch is None else fetch(row, Path(spare))
-                text, record = companions.transcribe(source, place, engine, facts.get("title") or facts["id"],
-                                                     "zh" if facts["platform"] in MANDARIN else "", deadline + GRACE - time.monotonic())
-                texts.append(text)
+                if media.mute(source):
+                    continue
+                try:
+                    text, record = companions.transcribe(source, place, engine, facts.get("title") or facts["id"],
+                                                         "zh" if facts["platform"] in MANDARIN else "", deadline + GRACE - time.monotonic())
+                    texts.append(text)
+                except SaveError as exc:
+                    if exc.code != "no_speech":  # one video with music says nothing about the next one
+                        raise
+                asked = True
+            if not texts:
+                raise SaveError("no_speech", "没有识别出人声。", started=asked)
     except SaveError as exc:
         failed = exc
         if exc.code == "out_of_time" and engine != "whisper" and exc.details.get("started"):
@@ -274,7 +283,7 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float, fetch: Opt
                                                   **({"partial": failed.code} if failed else {})}, words)
         text = known.split(HEADING)[0].rstrip() + _section(facts, words)
     kept = _write(library, folder, facts, text)
-    paid = engine == "stepfun" and (bool(texts) or bool(failed and failed.details.get("started")))
+    paid = engine == "stepfun" and (asked or bool(failed and failed.details.get("started")))
     return {**({"paid_engine_used": True} if paid else {}), **({} if kept else {"content_kept": True}),
             **({"install": failed.details["install"]} if failed and failed.details.get("install") else {})}
 

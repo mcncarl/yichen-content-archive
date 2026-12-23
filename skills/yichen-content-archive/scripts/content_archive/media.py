@@ -88,6 +88,25 @@ def _any(urls: List[str], fetch: Callable[[str], Any]) -> Any:
         waiting = again
 
 
+def mute(path: Path) -> bool:
+    """Whether an MP4 has no sound track. Any doubt counts as sound."""
+    try:
+        with path.open("rb") as handle:
+            while True:
+                head = handle.read(8)
+                size, name, used = int.from_bytes(head[:4], "big"), head[4:], 8
+                if size == 1:  # a long box, whose size stands behind its name
+                    size, used = int.from_bytes(handle.read(8), "big"), 16
+                if name == b"moov":  # the table of contents names the kind of every track
+                    tracks = handle.read(size - used if size else -1)
+                    return b"vide" in tracks and b"soun" not in tracks
+                if len(head) < 8 or size < used:
+                    return False
+                handle.seek(size - used, os.SEEK_CUR)
+    except (OSError, OverflowError, MemoryError, ValueError):
+        return False
+
+
 def save_images(session: Session, reader: Any, urls: List[List[str]], folder: Path, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Fetch the pictures that are not stored yet and return the updated records, in reading order.
 
