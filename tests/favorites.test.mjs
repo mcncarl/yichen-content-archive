@@ -200,6 +200,14 @@ test("A slow computer draws the rows long after the scrolling, and none of them 
   assert.equal((await visit(`https://www.xiaohongshu.com/user/profile/${"a".repeat(24)}?tab=fav&subTab=note`, cards, {download: false})).count, 57);
 });
 
+test("A page that does not draw at all is no complete list", async () => {
+  const never = x.replace("onscroll = () => { draw();", "onscroll = () => { clearTimeout(window.late); window.late = setTimeout(draw, 9000);");
+  assert.notEqual(never, x);
+  const got = await visit("https://x.com/i/history", never, {download: false});
+  assert.equal(got.status, "stopped");
+  assert.match(got.message, /没来得及把内容显示出来.*不完整/);
+});
+
 test("X: as long as the page shows that it is loading, the list has not ended", async () => {
   const waiting = (ms) => x.replace("busy = true;", `busy = true;
     document.body.insertAdjacentHTML("beforeend", '<div role="progressbar" style="width:26px;height:26px"></div>');`)

@@ -169,12 +169,12 @@
     const end = Date.now() + seconds * 1000 * options.settle / 1500;
     while (state.status === "running" && Date.now() < end) await wait(Math.min(250, options.settle));
   }
-  // The works on the screen. A long list only draws what is near it, and a slow computer draws it late.
-  function onScreen() {
+  // The works on the screen, or those that stand below a line on it.
+  function onScreen(line = 0) {
     const ids = new Set();
     for (const anchor of site.find()) {
       const box = (anchor.closest(site.card) || anchor).getBoundingClientRect();
-      const one = box.height > 0 && box.bottom > 0 && box.top < innerHeight && site.read(new URL(anchor.getAttribute("href"), location.href));
+      const one = box.height > 0 && box.bottom > line && box.top < innerHeight && site.read(new URL(anchor.getAttribute("href"), location.href));
       if (one) ids.add(one.id);
     }
     return ids;
@@ -182,20 +182,32 @@
   // In the first frame the page learns that it was scrolled, in the second one it may have drawn.
   const frame = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), wait(2000)]);
 
-  // Every step leaves a third of the screen as it was. When nothing of it is to be seen, the page has not drawn yet, and
-  // going on would pass works over.
+  // Long lists only draw what is near the screen, and a slow computer draws it late. Going on too early would pass works over.
+  // So every step leaves a third of the screen as it was: a work has to stand there before, and it has to be seen afterwards.
+  // Gives back whether that worked out.
+  let list = null;
   async function step() {
-    const last = onScreen();
-    list.scrollTop += Math.max(200, list.clientHeight * 0.7);
+    const far = Math.max(200, list.clientHeight * 0.7);
+    const going = () => state.status === "running" && !away();
+    const toEnd = () => list.scrollHeight - list.clientHeight - list.scrollTop <= far;
+    let stay = onScreen(far);
+    for (let n = 0; n < 12 && going() && found.size && !stay.size && !toEnd(); n++) {
+      await wait(options.pause || site.pause);
+      await frame();
+      collect();
+      stay = onScreen(far);
+    }
+    const linked = !found.size || toEnd() ? () => true : () => [...onScreen()].some((id) => stay.has(id));
+    list.scrollTop += far;
     await frame();
-    for (let n = 0; n < 12 && last.size && state.status === "running" && !away() && ![...onScreen()].some((id) => last.has(id)); n++) {
+    for (let n = 0; n < 12 && going() && !linked(); n++) {
       if (n === 6) list.scrollTop -= list.clientHeight * 0.4;
       await wait(options.pause || site.pause);
       await frame();
     }
+    return !going() || linked();
   }
 
-  let list = null;
   async function run() {
     const end = Date.now() + options.minutes * 60000;
     let why = "", quiet = 0, broken = 0;
@@ -225,10 +237,11 @@
       if (holder !== list) [list, furthest] = [holder, 0];
       show(`内容归档：已收集 ${found.size} 条，点这里停止`);
       const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
-      if (bottom && quiet) list.scrollTop -= Math.min(300, list.clientHeight / 2);  // some lists only load on a new arrival at the end
+      // Some lists only load on a new arrival at the end. In between they are left in peace, since scrolling delays drawing.
+      if (bottom && quiet % 2) list.scrollTop -= Math.min(300, list.clientHeight / 2);
       await wait(bottom ? options.settle * (1 + quiet / 2) : options.pause || site.pause);
       if (!away()) collect();  // what was drawn in the meantime, before it is taken away again
-      await step();
+      if (!await step()) stop("电脑太卡，页面没来得及把内容显示出来，关掉一些程序再运行一次，");
       await wait(bottom ? options.settle / 3 : 0);
       if (!away()) collect();
       const reach = list.scrollTop + list.clientHeight;
