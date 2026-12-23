@@ -47,7 +47,7 @@ class FirstRunTests(ArchiveCase):
         for _ in range(2):
             self.assertEqual(self.save(link, code=1)["counts"], {"links": 1, "unavailable": 1})
         self.assertEqual(len(wire.seen), 1)
-        self.assertRegex((self.library / "index.md").read_text(encoding="utf-8"), r"打不开的链接[^#]*douyin \| https://www\.douyin\.com/article/7000000000000000001 \| 这是抖音的“文章”")
+        self.assertRegex((self.library / "index.md").read_text(encoding="utf-8"), r"打不开的链接[^#]*抖音 \| https://www\.douyin\.com/article/7000000000000000001 \| 这是抖音的“文章”")
 
     def test_no_signature_or_sharer_reaches_the_disk_or_the_report(self):
         online(self, {"v.douyin.com": moved("https://www.iesdouyin.com/share/video/7000000000000000001/?sec_uid=SECRET"), "iesdouyin.com": douyin(), **DOUYIN_MEDIA})

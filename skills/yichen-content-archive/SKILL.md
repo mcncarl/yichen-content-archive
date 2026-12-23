@@ -38,7 +38,7 @@ python3 "SKILL_DIR/scripts/archive.py" save --from 链接清单.txt
 - 结果里出现 `install` 时，把安装命令告诉用户，由用户决定装不装。
 - 只想要文字、不想留视频，用 `--media images --transcribe whisper`。
 - 视频多或很长时放到后台，加 `--minutes 60`。
-- 纯音乐或没人说话的视频，Whisper 有时会编出几句无关的话。引用文字稿前先看一眼像不像真话，拿不准就告诉用户。
+- 没人说话的视频，Whisper 会编出几个字，例如“字幕志愿者某某”。程序会认出常见的，记成 `"speech": "none"`，偶尔有漏网的。引用文字稿前先看一眼像不像真话，拿不准就告诉用户。
 - `--transcribe stepfun` 只给已经在 yichen-asr 里自己配好 StepFun 的用户。声音会发给 StepFun，按用户自己的账号计费，用户明确点名才用。
 
 ## 搜索和总结

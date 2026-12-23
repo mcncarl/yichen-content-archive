@@ -115,9 +115,14 @@ def gaps(facts: Dict[str, Any]) -> List[str]:
         found += [f"{kind}:{len(reasons)}:{reasons[0]}"] if reasons else []
     if incomplete(facts):
         found.append("transcript:partial")
-    elif facts.get("transcript_gap") and not facts.get("transcript"):
+    elif facts.get("transcript_gap") and not facts.get("transcript") and not silent(facts):
         found.append("transcript:" + facts["transcript_gap"]["reason"])
     return found
+
+
+def silent(facts: Dict[str, Any]) -> bool:
+    """Whether an engine has listened and heard nobody speak. That is an answer, nothing is missing."""
+    return not facts.get("transcript") and (facts.get("transcript_gap") or {}).get("reason") == "no_speech"
 
 
 def _mark(url: str) -> str:
@@ -558,7 +563,7 @@ class Run:
         reason = (facts.get("transcript_gap") or {}).get("reason")
         if reason in SETUP and not self.down:
             self.down = SaveError(reason, "转文字的工具没有准备好。", **({"install": remarks["install"]} if remarks.get("install") else {}))
-        row.update(status="incomplete" if facts["missing"] else "saved", title=facts.get("title"), path=folder,
+        row.update(status="incomplete" if facts["missing"] else "saved", title=facts.get("title"), path=folder, **({"speech": "none"} if silent(facts) else {}),
                    **{name: facts[name] for name in ("missing", "limits") if facts.get(name)}, **remarks)
 
     def _existing(self, folder: str, key: str, row: Dict[str, Any]) -> None:

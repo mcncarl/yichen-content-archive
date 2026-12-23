@@ -132,7 +132,9 @@ class SpeechTests(SpeechCase):
     def test_a_silent_video_is_not_tried_again_and_again(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
         self.install(code=1, error={"category": "whisper_empty_transcript"})
-        self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["items"][0]["missing"], ["transcript:no_speech"])
+        row = self.save(DOUYIN, "--transcribe", "whisper")["items"][0]
+        self.assertEqual((row["status"], row["speech"], "missing" in row), ("saved", "none", False))  # an answer, nothing is lacking
+        self.assertIn("| 视频、没有人声 |", (self.library / "index.md").read_text(encoding="utf-8"))
         self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "existing": 1})
         self.save(DOUYIN, "--transcribe", "whisper", "--retry")
         self.assertEqual(len(self.calls()), 1)
@@ -149,6 +151,24 @@ class SpeechTests(SpeechCase):
         self.assertTrue(row["content_kept"])
         self.assertEqual(path.read_text(encoding="utf-8"), "我自己整理的")
         self.assertIn("transcript.txt", self.files(row))
+
+    def test_what_a_machine_writes_when_nobody_speaks_is_no_transcript(self):
+        """All of this was seen in one real list of 146 videos, most of them with music."""
+        for heard in ("字幕志愿者 李宗盛", "中文字幕志愿者 李宗盛\n" * 11, "作词 李宗盛\n抖音", "得音", "Ding", "《小鸟》\n" * 814, "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"):
+            with self.subTest(heard=heard[:12]):
+                self.assertEqual(companions._heard(heard), "")
+        # An empty line of the subtitles leaves the time code of the next one in the text.
+        self.assertEqual(companions._heard("大家好\n12 00:04:03,880 --> 00:04:06,120 今天讲定价\n再见"), "大家好\n今天讲定价\n再见")
+        self.assertEqual(companions._heard("《小鸟》\n" * 73 + "75 00:02:01,000 --> 00:02:02,000 《小鸟》\n" + "《小鸟》\n" * 9), "")
+        song = "靠近一点\n" + "哇\n" * 8 + "比个耶\n比个耶\n真开心啊"
+        self.assertEqual(companions._heard(song), "靠近一点\n哇（重复 8 次）\n比个耶\n比个耶\n真开心啊")
+        self.assertEqual(companions._heard("大家好\n\n今天讲字幕志愿者的故事"), "大家好\n\n今天讲字幕志愿者的故事")
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install(text="字幕志愿者 李宗盛")
+        self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["items"][0]["speech"], "none")
+        self.install(text="字幕志愿者 李宗盛")
+        text, _ = self.item(self.save(DOUYIN, "--transcribe", "stepfun", "--retry")["items"][0])
+        self.assertIn("字幕志愿者", text)  # nobody touches what was paid for
 
     def test_a_foreign_video_is_not_forced_into_chinese(self):
         self.install()

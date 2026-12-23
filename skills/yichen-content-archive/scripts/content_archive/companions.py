@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import sys
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -54,6 +55,22 @@ def _report(text: str) -> Dict[str, Any]:
     return found
 
 
+# Whisper has learnt from subtitle files. When nobody speaks, it writes what often stands at their ends.
+_CREDITS = re.compile(r"(?:中文)?字幕(?:志愿者|组|提供|制作|by).{0,20}|(?:作词|作曲|编曲)[ ：:].{0,12}|.*(?:明镜与点点|Amara\.org).*", re.I)
+
+
+def _heard(text: str) -> str:
+    """A transcript of the local engine without its inventions, or nothing when no words are left: the credits of subtitle
+    files, a syllable or two, and one line over and over, which is kept once with its number."""
+    lines, real = [], 0
+    # An older yichen-asr leaves the time code of a line in the text when the line before it was empty.
+    for line, same in groupby(re.sub(r"^\d+ [\d:,.]{8,12} --> [\d:,.]{8,12} ?", "", row.strip()) for row in text.splitlines()):
+        times = len(list(same))
+        lines += [f"{line}（重复 {times} 次）"] if line and times > 2 else [line] * times
+        real += 0 if _CREDITS.fullmatch(line) else len(re.sub(r"\W", "", line))
+    return "\n".join(lines).strip() if real > 4 else ""
+
+
 def transcribe(source: Path, folder: Path, engine: str, title: str, language: str, seconds: float) -> Tuple[str, Dict[str, Any]]:
     """(text, record). An error detail named started means the engine ran, so a paid one may have charged the user.
 
@@ -82,6 +99,7 @@ def transcribe(source: Path, folder: Path, engine: str, title: str, language: st
         raise SaveError(reason, "yichen-asr 没有完成这次转写。", started=code != 2, **({"install": install} if install else {}))
     texts = sorted(path for path in target.glob("*transcript_full.txt") if path.is_file())
     text = texts[0].read_text(encoding="utf-8", errors="replace").strip() if texts else ""
+    text = _heard(text) if engine == "whisper" else text
     if not text:
         raise SaveError("no_speech", "没有识别出人声。", started=True)
     report = _report(out)

@@ -65,7 +65,7 @@ content-archive/
 | `share_link_needed` | 小红书链接缺少访问参数，重新复制 |
 | `companion_missing`、`missing_dependency`、`missing_credential` | 转文字的工具没装好或没配好，按 `install` 里的命令安装，没有命令就看 yichen-asr 的说明 |
 | `transcription_failed`、`tool_unavailable` | 转写程序出错或没启动起来 |
-| `no_speech` | 没有识别出人声 |
+| `no_speech` | 没有识别出人声。不算缺失，结果里写成 `"speech": "none"`，目录里写“没有人声” |
 | `write_failed`、`disk_low` | 磁盘写不进或快满了 |
 | `host_not_allowed`、`unexpected_redirect` | 被转到了陌生的服务器，为安全没有下载 |
 | `unexpected_type`、`image_too_large`、`image_limit` | 返回的不是图片或 MP4，单张图超过 30 MB，或超过 300 张 |

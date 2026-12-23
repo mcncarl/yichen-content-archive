@@ -203,7 +203,8 @@ class Library:
             "source": facts.get("source"), "collections": facts.get("collections") or [], "images": sum(
                 bool(row.get("path")) for row in facts.get("images") or []),
             "videos": sum(bool(row.get("path")) for row in facts.get("videos") or []),
-            "transcript": bool(facts.get("transcript")), "missing": facts.get("missing") or [], "path": folder,
+            "transcript": bool(facts.get("transcript")), "no_speech": (facts.get("transcript_gap") or {}).get("reason") == "no_speech",
+            "missing": facts.get("missing") or [], "path": folder,
         } for folder, facts in self.items.items()]
         return sorted(listed, key=lambda row: (row["published_at"] or row["saved_at"] or "", row["path"]), reverse=True)
 
@@ -235,12 +236,12 @@ def _index(listed: List[Dict[str, Any]], unavailable: List[Dict[str, Any]]) -> s
         lines += ["", f"## {reader.NAME}（{len(group)}）", "", "| 日期 | 作者 | 内容 | 存了什么 |", "| --- | --- | --- | --- |"]
         for row in group:
             kept = [f"{row['images']} 图" if row["images"] else "", "视频" if row["videos"] else "",
-                    "文字稿" if row["transcript"] else "", "有缺失" if row["missing"] else ""]
+                    "文字稿" if row["transcript"] else "没有人声" if row["no_speech"] else "", "有缺失" if row["missing"] else ""]
             lines.append(f"| {local_day(row['published_at']) or ''} | {_cell(row['author'], 20)} "
                          f"| [{_cell(row['title']) or '打开'}]({_link(row['path'])}/content.md) | {'、'.join(k for k in kept if k) or '文字'} |")
     if unavailable:
         lines += ["", "## 打不开的链接", "", "| 平台 | 链接 | 原因 |", "| --- | --- | --- |"]
-        lines += [f"| {_cell(row.get('platform'))} | {_cell(row.get('source'), 400)} | {_cell(row.get('message'))} |"
+        lines += [f"| {getattr(_platforms().get(row.get('platform')), 'NAME', '')} | {_cell(row.get('source'), 400)} | {_cell(row.get('message'))} |"
                   for row in unavailable]
     return "\n".join(lines) + "\n"
 
