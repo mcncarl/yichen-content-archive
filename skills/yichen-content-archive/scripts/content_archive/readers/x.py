@@ -112,14 +112,14 @@ def _inline(block: Dict[str, Any], entities: Dict[str, Any], problems: List[str]
     return "".join(out) + plain(text[cursor:])
 
 
-def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], Optional[str]]]:
-    """(picture, video) by every identifier a block may use. A video comes with a still picture of itself."""
-    found: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], List[str]]]:
+    """(picture, versions of the video) by every identifier a block may use. A video comes with a still picture of itself."""
+    found: Dict[str, Tuple[Optional[str], List[str]]] = {}
     for entity in rows(article.get("media_entities")):
         info = entity.get("media_info") if isinstance(entity.get("media_info"), dict) else {}
         still = _text(info.get("original_img_url")) or _text(info.get("media_url_https")) or _text(dig(info, "preview_image", "original_img_url"))
-        clip = max(((row["bit_rate"] if type(row.get("bit_rate")) is int else 0, row["url"]) for row in rows(info.get("variants"))
-                    if row.get("content_type") == "video/mp4" and _text(row.get("url"))), default=(0, None))[1]
+        clip = _versions([(row.get("bit_rate"), row["url"]) for row in rows(info.get("variants"))
+                          if row.get("content_type") == "video/mp4" and _text(row.get("url"))])
         if not still and not clip:
             continue
         for key in ("media_id", "media_key", "id"):
@@ -130,6 +130,17 @@ def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], Optional[s
                 if tail:
                     found[tail.group(1)] = (still, clip)
     return found
+
+
+def _versions(found: List[Tuple[Any, str]]) -> List[str]:
+    """The MP4 versions of one video, best first. X also offers 4K, where three minutes take more than 500 MB. Anything
+    above 1080p is left out as long as there is something else."""
+    def height(url: str) -> int:
+        size = re.search(r"/(\d{2,5})x(\d{2,5})/", url)
+        return min(int(size[1]), int(size[2])) if size else 0
+
+    ordered = [url for _, url in sorted(found, key=lambda one: one[0] if type(one[0]) is int else 0, reverse=True)]
+    return [url for url in ordered if height(url) <= 1080] or ordered[-1:]
 
 
 def _defused(markdown: str) -> str:
@@ -145,8 +156,8 @@ def _defused(markdown: str) -> str:
     return "\n".join(lines) + (f"\n{inside}" if inside else "")
 
 
-def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tuple[Optional[str], Optional[str]]],
-            problems: List[str], videos: List[str]) -> str:
+def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tuple[Optional[str], List[str]]],
+            problems: List[str], videos: List[List[str]]) -> str:
     parts = []
     for value in block.get("entityRanges") or []:
         entity = entities.get(str(value.get("key"))) if isinstance(value, dict) else None
@@ -154,7 +165,7 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tu
         if kind == "MEDIA":
             caption = re.sub(r"[\[\]\s]+", " ", _text(data.get("caption")) or "").strip()
             for item in data.get("mediaItems") or [{}]:
-                still, clip = media.get(str(item.get("mediaId")), (None, None)) if isinstance(item, dict) else (None, None)
+                still, clip = media.get(str(item.get("mediaId")), (None, [])) if isinstance(item, dict) else (None, [])
                 if clip:  # the file itself is linked at the end, under the same number
                     videos.append(clip)
                     caption = f"视频 {len(videos)}" + (f"：{caption}" if caption else "")
@@ -171,12 +182,12 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tu
             parts.append(_defused(data["markdown"].strip()))
         else:
             problems.append("embed:" + str(kind)[:30])
-    if not parts and not block.get("entityRanges"):
+    if not parts and not block.get("entityRanges") and _text(block.get("text")):  # an empty element shows nothing on X either
         problems.append("embed:None")
     return "\n\n".join(parts)
 
 
-def article_markdown(article: Dict[str, Any], videos: List[str]) -> Tuple[str, List[str]]:
+def article_markdown(article: Dict[str, Any], videos: List[List[str]]) -> Tuple[str, List[str]]:
     """Body Markdown plus the reasons, if any, why it is not the complete Article. Its videos are added to the list."""
     problems: List[str] = []
     content = article.get("content")
@@ -217,15 +228,14 @@ def _photos(status: Dict[str, Any]) -> List[str]:
     return [url for url in (_text(row.get("url")) for row in rows(dig(status, "media", "photos"))) if url]
 
 
-def _videos(status: Dict[str, Any]) -> Tuple[List[str], List[str]]:
-    """The best public MP4 of each attached video, and the covers. Playlists are ignored."""
+def _videos(status: Dict[str, Any]) -> Tuple[List[List[str]], List[str]]:
+    """The public MP4 versions of each attached video, and the covers. Playlists are ignored."""
     chosen, covers = [], []
     for video in rows(dig(status, "media", "videos")):
-        formats = [(row["bitrate"] if type(row.get("bitrate")) is int else 0, row["url"]) for row in rows(video.get("formats"))
-                   if row.get("container") == "mp4" and isinstance(row.get("url"), str)]
-        url = max(formats, default=(0, video.get("url")))[1]
-        if isinstance(url, str) and url:
-            chosen.append(url)
+        versions = _versions([(row.get("bitrate"), row["url"]) for row in rows(video.get("formats"))
+                              if row.get("container") == "mp4" and _text(row.get("url"))] or [(0, url) for url in [_text(video.get("url"))] if url])
+        if versions:
+            chosen.append(versions)
             covers.extend([video["thumbnail_url"]] if _text(video.get("thumbnail_url")) else [])
     return chosen, covers
 
@@ -248,7 +258,7 @@ def _handle(status: Dict[str, Any]) -> Optional[str]:
     return handle if handle and re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle) else None
 
 
-def _single(status: Dict[str, Any], problems: List[str], videos: List[str]) -> str:
+def _single(status: Dict[str, Any], problems: List[str], videos: List[List[str]]) -> str:
     """Text, photos, poll and quoted post of one post. An Article replaces the text and adds its videos to the list."""
     article = status.get("article") if isinstance(status.get("article"), dict) else None
     if article:
@@ -288,7 +298,8 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
     images = list(dict.fromkeys(re.findall(r"!\[[^\]\n]{0,300}\]\((https://pbs\.twimg\.com/[^)\s]+)\)", body)))
     article = isinstance(status.get("article"), dict)
     return Post(
-        id=number, url=f"https://x.com/{handle or 'i'}/status/{number}", body=body, images=images, videos=videos,
+        id=number, url=f"https://x.com/{handle or 'i'}/status/{number}", body=body, images=images,
+        videos=[one[0] for one in videos], smaller={one[0]: one[1:] for one in videos if one[1:]},
         kind="article" if article else "thread" if len(chain) > 1 else "video" if videos else "images" if images else "post",
         title=clean(dig(status, "article", "title")) if article else None, author=clean(dig(status, "author", "name")),
         handle=handle, published_at=stamp(status.get("created_timestamp")), cover=covers[0] if covers else None,

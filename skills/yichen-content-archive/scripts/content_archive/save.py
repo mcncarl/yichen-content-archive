@@ -199,6 +199,12 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
     def mirrors(url: str) -> List[str]:
         return [url, *post.mirrors.get(url, [])]
 
+    def sound(row: Dict[str, Any], spare: Path) -> Path:
+        """The video for its words only. How it looks does not matter, so the lightest version comes first."""
+        url = post.videos[row["index"] - 1]
+        return media.save_video(session, reader, [*reversed(post.smaller.get(url, [])), *mirrors(url)],
+                                spare / f"video-{row['index']}.mp4", wish.megabytes, deadline)
+
     def write() -> None:
         if not _write(library, folder, facts, content(post, facts, words)):
             remarks["content_kept"] = True
@@ -217,15 +223,15 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
         for row, url in zip(facts["videos"], post.videos) if wish.media == "all" else ():
             if not row.get("path"):
                 try:
-                    row["path"] = media.save_video(session, reader, mirrors(url), place / (row["name"] + ".mp4"), wish.megabytes, deadline).name
+                    row["path"] = media.save_video(session, reader, mirrors(url), place / (row["name"] + ".mp4"), wish.megabytes, deadline,
+                                                   post.smaller.get(url, [])).name
                     del row["missing"], row["name"]  # not before, an interruption must leave its mark
                 except SaveError as exc:
                     row.update(missing=exc.code, **_numbers(exc, wish))
     finally:
         write()
     if listen:
-        remarks.update(speak(library, folder, wish, deadline, lambda row, spare: media.save_video(
-            session, reader, mirrors(post.videos[row["index"] - 1]), spare / f"video-{row['index']}.mp4", wish.megabytes, deadline), down))
+        remarks.update(speak(library, folder, wish, deadline, sound, down))
     _finish(library, folder, before)
     return folder, remarks
 

@@ -8,7 +8,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .files import SaveError
 from .net import TRANSIENT, Session, failure
@@ -140,9 +140,11 @@ def save_cover(session: Session, reader: Any, url: Optional[str], folder: Path) 
         return None
 
 
-def save_video(session: Session, reader: Any, urls: List[str], path: Path, megabytes: int, deadline: float = float("inf")) -> Path:
+def save_video(session: Session, reader: Any, urls: List[str], path: Path, megabytes: int, deadline: float = float("inf"),
+               smaller: Sequence[str] = ()) -> Path:
     """Stream one MP4 into place. A broken transfer starts over, and half a file never stays behind.
 
+    The urls lead to the same file. A smaller version is only taken when that file exceeds the limit.
     It stops a minute after the deadline of the run, before the caller of this program loses patience and kills it.
     """
     partial, most = path.with_name(path.name + ".part"), megabytes * 1024 ** 2
@@ -174,7 +176,13 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
             raise SaveError("incomplete_download", "视频没有传完整。")
 
     try:
-        _any(urls, stream)
+        for left, version in enumerate([urls, *([url] for url in smaller)], -len(smaller)):
+            try:
+                _any(version, stream)
+                break
+            except SaveError as exc:
+                if exc.code != "video_too_large" or not left:
+                    raise
         os.replace(partial, path)
         return path
     except OSError as exc:

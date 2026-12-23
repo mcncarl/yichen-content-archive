@@ -90,6 +90,19 @@ class VideoTests(MediaCase):
         self.fails({"snssdk.com": Answer(large, kind="video/mp4", Content_Length=None)}, "video_too_large")  # no size was announced
         self.assertEqual(self.fetch({"snssdk.com": Answer(MP4, kind="application/octet-stream", Content_Length=None)}).read_bytes(), MP4)
 
+    def test_a_lighter_version_is_better_than_none(self):
+        huge = Answer(b"", kind="video/mp4", Content_Length=str(700 * 1024 ** 2))
+        size = lambda name: f"https://aweme.snssdk.com/{name}.mp4"
+        def fetch(answers, **options):
+            return media.save_video(self.session(answers), douyin, [size("1080p")], self.folder / "video.mp4", 1, smaller=[size("720p"), size("360p")], **options)
+        self.assertEqual(fetch({"1080p": huge, "720p": clip()}).read_bytes(), MP4)
+        self.assertEqual(len(self.wire.seen), 2)
+        self.assertEqual(fetch({"1080p": [ConnectionResetError(), clip()]}).read_bytes(), MP4)  # a hiccup is no reason for a worse picture
+        self.assertEqual(len(self.wire.seen), 2)
+        with self.assertRaises(SaveError) as caught:
+            fetch({"1080p": huge, "720p": huge, "360p": Answer(b"", kind="video/mp4", Content_Length=str(90 * 1024 ** 2))})
+        self.assertEqual((caught.exception.code, caught.exception.details), ("video_too_large", {"megabytes": 90}))  # the limit that would do
+
     def test_a_full_disk_is_not_a_network_problem(self):
         with self.assertRaises(SaveError) as caught:
             media.save_video(self.session({"snssdk.com": clip()}), douyin, [VIDEO], self.folder / "missing" / "video.mp4", 1)

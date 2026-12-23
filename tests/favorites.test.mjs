@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {readFile} from "node:fs/promises";
+import {availableParallelism} from "node:os";
 import {after, before, describe, test} from "node:test";
 
 const load = createRequire(process.env.PLAYWRIGHT_HOME ? process.env.PLAYWRIGHT_HOME + "/" : import.meta.url);
@@ -11,7 +12,7 @@ let playwright = null;
 try { playwright = load("playwright"); } catch { /* reported by each test */ }
 const skip = playwright ? false : "playwright is not installed";
 const script = await readFile(new URL("../skills/yichen-content-archive/scripts/favorites.js", import.meta.url), "utf8");
-const FAST = {pause: 60, settle: 60, stall: 4};
+const FAST = {pause: process.env.BROWSER === "webkit" ? 150 : 60, settle: 60, stall: 4};  // WebKit draws later
 let browser;
 before(async () => { if (playwright) browser = await playwright[process.env.BROWSER || "chromium"].launch({executablePath: process.env.CHROMIUM || undefined}); });
 after(async () => browser?.close());
@@ -64,7 +65,7 @@ async function visit(url, html, options = {}, act = null) {
   const asked = [];
   await page.route("**/*", (route) => {
     asked.push(route.request().url());
-    return route.fulfill({contentType: "text/html; charset=utf-8", body: html});
+    return route.fulfill({contentType: "text/html; charset=utf-8", body: '<meta charset="utf-8">' + html});  // WebKit only believes the page
   });
   await page.goto(url);
   await page.evaluate((value) => { window.__contentArchiveOptions = value; }, {...FAST, ...options});
@@ -81,7 +82,7 @@ async function visit(url, html, options = {}, act = null) {
 }
 
 // Every test has a page of its own, so they run side by side.
-describe("favorites.js", {skip, concurrency: 6}, () => {
+describe("favorites.js", {skip, concurrency: Math.min(6, availableParallelism())}, () => {
 
 test("Douyin: the whole growing list with videos, picture posts and articles, nothing from other tabs", async () => {
   const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", douyin);

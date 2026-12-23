@@ -44,6 +44,18 @@ class XTests(unittest.TestCase):
         self.assertIn("> 引用 @q：\n> 被引用\n> ![](https://pbs.twimg.com/media/q.jpg)\n> https://x.com/q/status/42", post.body)
         self.assertEqual(self.read(x_answer(x_status(poll={"choices": "?"}))).notes, ["article:poll_unreadable"])
 
+    def test_the_best_version_up_to_1080p_comes_first(self):
+        def version(size, bitrate):
+            return {"container": "mp4", "url": f"https://video.twimg.com/ext/{size}/v.mp4", "bitrate": bitrate}
+        sizes = [version("3840x2160", 25128000), version("640x360", 832000), version("1920x1080", 10368000), version("1280x720", 2176000)]
+        post = self.read(x_answer(x_status(media={"videos": [{"url": sizes[0]["url"], "formats": sizes}]})))
+        self.assertEqual(post.videos, [sizes[2]["url"]])
+        self.assertEqual(post.smaller, {sizes[2]["url"]: [sizes[3]["url"], sizes[1]["url"]]})
+        post = self.read(x_answer(x_status(media={"videos": [{"url": sizes[0]["url"], "formats": [version("5120x2880", 40000000), sizes[0]]}]})))
+        self.assertEqual((post.videos, post.smaller), ([sizes[0]["url"]], {}))  # nothing smaller exists
+        portrait = version("1080x1920", 10368000)
+        self.assertEqual(self.read(x_answer(x_status(media={"videos": [{"url": "", "formats": [version("2160x3840", 25128000), portrait]}]}))).videos, [portrait["url"]])
+
     def article(self, blocks, entities=(), media_entities=()):
         return {"title": "长文", "content": {"blocks": blocks, "entityMap": [{"key": k, "value": v} for k, v in entities]}, "media_entities": list(media_entities)}
 
@@ -82,6 +94,11 @@ class XTests(unittest.TestCase):
         self.assertIn("可读", post.body)
         self.assertEqual(post.notes, ["article:block:poll", "article:block_invalid", "article:embed:None"])
         self.assertEqual(self.read(x_answer(x_status(article={"title": "空", "content": None}))).notes, ["article:body_missing"])
+        # An element that holds nothing shows nothing on the page either.
+        essay = self.article([{"text": "可读"}, {"type": "atomic", "text": "", "entityRanges": [], "data": {}}, {"type": "atomic", "text": "字", "entityRanges": []}])
+        self.assertEqual(self.read(x_answer(x_status(article=essay))).notes, ["article:embed:None"])
+        essay["content"]["blocks"].pop()
+        self.assertEqual(self.read(x_answer(x_status(article=essay))).notes, [])
 
     def test_foreign_text_never_becomes_live_html(self):
         shown = TAG.replace("<", "&lt;")
