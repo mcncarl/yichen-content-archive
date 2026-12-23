@@ -1,0 +1,16 @@
+# collection: live check
+# Public works of public accounts, one or two per platform. Xiaohongshu links need an access token that expires, so pass a fresh one to the workflow.
+https://www.douyin.com/video/6982497745948921092
+https://www.douyin.com/note/7721922317160733915
+https://x.com/OpenAI/status/1834278217626317026
+https://x.com/X/status/1790873164374810919
+https://mp.weixin.qq.com/s/TSNQKkRpN1qbKsT7BvzqIw
+https://m.weibo.cn/detail/5373087340037068
+https://m.weibo.cn/detail/5379285112324433
+https://www.bilibili.com/video/BV1GJ411x7h7
+https://www.kuaishou.com/short-video/3xzqc3yhnf3m92u
+https://www.tiktok.com/@crumbl/video/7711421287968673037
+https://www.instagram.com/p/BQ0eAlwhDrw/
+https://www.instagram.com/reel/Chunk8-jurw/
+https://www.threads.com/@threads/post/DOOf4LNgJhs
+https://www.threads.com/@zuck/post/Dg9Uly6jYFM
