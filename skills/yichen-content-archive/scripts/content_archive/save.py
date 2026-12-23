@@ -28,8 +28,8 @@ SPARE = 1024 ** 3  # bytes that stay free on the disk
 # Reasons that will not change by asking again. Such links are remembered and skipped.
 FINAL = frozenset({"not_found", "target_mismatch", "deleted_or_unavailable", "link_invalid_or_expired", "account_migrated"})
 # Gaps that another run may fill.
-OPEN = TRANSIENT | {"rate_limited", "login_required", "write_failed", "interrupted", "http_error", "companion_missing",
-                    "missing_dependency", "tool_unavailable"}
+OPEN = TRANSIENT | {"rate_limited", "login_required", "write_failed", "interrupted", "http_error", "host_not_allowed",
+                    "companion_missing", "missing_dependency", "tool_unavailable"}
 SOURCES = {"captions": "平台字幕", "whisper": "本地 Whisper", "stepfun": "StepFun"}
 
 
