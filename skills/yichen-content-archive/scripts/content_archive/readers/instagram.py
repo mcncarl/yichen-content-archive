@@ -2,6 +2,7 @@
 
 import re
 
+from ..files import SaveError
 from . import meta
 
 NAME = "Instagram"
@@ -21,4 +22,7 @@ def match(parts, query):
 
 
 def read(work, session):
-    return meta.post(work, meta.fetch(work, session, NAME)[0], work.url)
+    post = meta.post(work, meta.fetch(work, session, NAME)[0], work.url)
+    if not (post.images or post.videos):  # there is no such post on Instagram
+        raise SaveError("unexpected_response", "Instagram 这次只给了文字，没有给图片或视频，没有保存。")
+    return post

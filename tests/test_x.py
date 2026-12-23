@@ -100,7 +100,7 @@ class XTests(unittest.TestCase):
 
     def test_refusals(self):
         cases = ((page("{}", status=404), "not_found"), (page("{}", status=401), "not_found"), (data({"code": 200, "status": {"type": "tombstone"}}), "not_found"), (page("", status=429), "rate_limited"),
-                 (page("", status=503), "http_error"), (page("no json"), "http_error"), (x_answer(x_status("42")), "target_mismatch"))
+                 (page("", status=503), "server_error"), (page("no json"), "unexpected_response"), (x_answer(x_status("42")), "target_mismatch"))
         for answer, code in cases:
             with self.subTest(code=code), self.assertRaises(SaveError) as caught:
                 self.read(answer)

@@ -152,9 +152,12 @@ def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
     with library.locked(), stop_signals():
         library.scan()  # another run may have finished in between
         library.prepare()
-        started = datetime.now()
+        started, again, advice = datetime.now(), None, []
         try:
             run.go(links)
+            again, advice = _advice(run)
+            if again is None:  # nothing is left of a pass of --retry
+                library.retry = {}
         finally:
             counts = dict(Counter(row.get("status", "interrupted") for row in run.rows))
             library.publish()
@@ -176,11 +179,11 @@ def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
         out["links_in_comments"] = commented
     if name:
         out["collection"] = name
-    out["again"], out["next"] = _advice(run, counts)
+    out["again"], out["next"] = again, advice
     return (0 if good or counts.get("remaining") else 1), {key: value for key, value in out.items() if value}
 
 
-def _advice(run: Run, counts: Dict[str, int]) -> Tuple[Optional[str], List[str]]:
+def _advice(run: Run) -> Tuple[Optional[str], List[str]]:
     """("now", "later" or None for running the same command again, sentences for the user). Nothing happens by itself."""
     found, again, changed = [], None, False
     waiting = sum(row["status"] == "remaining" and not row.get("reason") for row in run.rows)
@@ -189,21 +192,27 @@ def _advice(run: Run, counts: Dict[str, int]) -> Tuple[Optional[str], List[str]]
     elif waiting:
         again = "now"
         found.append(f"还有 {waiting} 条没轮到，现在用同样的命令再跑一次，会接着存。")
+    gaps = run.fillable()
+    if gaps and run.stopped != "disk_low":
+        again = "now"
+        found.append(f"有 {gaps} 条的图片、视频或文字还没下全，现在用同样的命令再跑一次就会补。")
     for platform, count in sorted(run.unsettled().items()):
         name, rest = READERS[platform].NAME, run.library.resting.get(platform)
         if rest and rest.get("changed"):
             changed = True
-            found.append(f"{name}的页面可能改版了，还有 {count} 条没存成。先更新这个 Skill 再试，反复重跑没有用。")
+            found.append(f"{name}的页面可能改版了，还有 {count} 条没存成。先更新这个 Skill，再用同样的命令接着存。不更新就反复重跑没有用。")
         elif not rest:
             again = "now"
-            found.append(f"{name}有 {count} 条因为网络没存成，现在再跑一次就会补上。")
+            found.append(f"{name}有 {count} 条因为网络或对方服务器没存成，现在再跑一次。")
         elif rest.get("rounds", 0) >= ROUNDS:
             found.append(f"{name}连着几轮都不放行或连不上，还有 {count} 条先放下了，半天以后再跑。急着要就加 --retry。")
         else:
             again = again or "later"
             moment = datetime.fromisoformat(rest["until"].replace("Z", "+00:00")).astimezone()
             found.append(f"{name}这会儿不放行或连不上，还有 {count} 条。{moment:%H:%M} 以后再用同样的命令接着存，在那之前不会去打扰它。")
-    unclear = sum(row["status"] == "failed" and row.get("reason") not in TRANSIENT | {"share_link_needed"} for row in run.rows)
+            if platform == "xiaohongshu" and rest.get("reason") == "not_available":
+                found.append("小红书连着几条都打不开，也可能是清单放久了、访问参数过期。重新导出一次收藏夹再存，比干等更快。")
+    unclear = sum(row["status"] == "failed" and row.get("reason") not in TRANSIENT | {"share_link_needed", "write_failed"} for row in run.rows)
     if unclear and not changed:
         found.append(f"有 {unclear} 条这次没取到，多半是删了或不公开。以后每次运行会再试，满三次就不再试。")
     if any(row.get("reason") == "share_link_needed" for row in run.rows):
@@ -216,7 +225,7 @@ def _advice(run: Run, counts: Dict[str, int]) -> Tuple[Optional[str], List[str]]
     if any(row["status"] == "existing" and row.get("missing") for row in run.rows):
         found.append("有以前存的还缺图片、视频或文字稿，已经试过几次。想再试就加 --retry。")
     if any(row.get("earlier_text") for row in run.rows):
-        found.append("有作者改过文字。你当初存的那一版留在同一个文件夹里，文件名见 items 里的 earlier_text。")
+        found.append("有作者改过文字。你当初存的那一版留在同一个文件夹里，搜索时也会找到，文件名见 items 里的 earlier_text。")
     if any(row.get("install") for row in run.rows):
         found.append("转文字需要先装好 yichen-asr 或它的依赖，安装命令见 items 里的 install。")
     elif any(gap in {"transcript:missing_dependency", "transcript:missing_credential"} for gap in lacks):

@@ -7,7 +7,7 @@ from typing import Dict, List, Tuple
 
 from ..files import SaveError
 from ..net import MOBILE, Session, allowed
-from ..posts import Work
+from ..posts import Work, usable
 from . import bilibili, douyin, instagram, kuaishou, threads, tiktok, wechat, weibo, x, xiaohongshu
 
 READERS: Dict[str, ModuleType] = {
@@ -73,7 +73,10 @@ def follow(work: Work, session: Session) -> Work:
         answer = session.get(work.url, {"User-Agent": MOBILE}, follow=False)
         place = answer.headers.get("location")
         if not place:
-            raise SaveError("not_found", "这个短链接已经失效。")
+            usable(answer, READERS[work.platform].NAME)
+            if re.search("captcha|jschallenge|验证", answer.text()[:20000]):
+                raise SaveError("rate_limited", "短链接打开后要求先做验证。这里不会绕过它，过一阵再接着存。")
+            raise SaveError("not_available", "这个短链接没有带到任何内容，多半已经失效。")
         found = identify(urllib.parse.urljoin(work.url, place))
         if found.platform != work.platform:
             raise SaveError("unexpected_redirect", "短链接跳到了别的网站，已停下。")

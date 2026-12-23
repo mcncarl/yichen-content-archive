@@ -105,11 +105,20 @@ class LibraryTests(ArchiveCase):
         for path in (self.library / "runs").iterdir():
             path.unlink()
         (self.library / "runs").rmdir()
-        left = self.library / row["path"] / ".speech-abc"  # a killed run leaves the video it only wanted to hear
-        left.mkdir()
-        (left / "video.mp4").write_bytes(b"x")
+        ours = self.library / row["path"]
+        left = ours / ".speech-ab12_xyz"  # a killed run leaves the video it only wanted to hear, and halves of others
+        theirs = self.library / "items/别的工具"
+        for folder in (left, ours / ".speech-notes", theirs / ".speech-ab12_xyz"):
+            folder.mkdir(parents=True)
+            (folder / "video.mp4").write_bytes(b"x")
+        for path in (ours / "video-2.mp4.part", ours / "我的.part", theirs / "video.mp4.part"):
+            path.write_bytes(b"x")
+        (theirs / "metadata.json").write_text('{"platform": "douyin", "id": "1", "schema": "another/1"}', encoding="utf-8")
         self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "existing": 1})
-        self.assertEqual((left.exists(), len(list((self.library / "runs").iterdir()))), (False, 1))
+        self.assertEqual((left.exists(), (ours / "video-2.mp4.part").exists(), len(list((self.library / "runs").iterdir()))), (False, False, 1))
+        # Whatever this program did not make stays, here and in the folder of another tool.
+        for path in (ours / ".speech-notes/video.mp4", ours / "我的.part", theirs / ".speech-ab12_xyz/video.mp4", theirs / "video.mp4.part"):
+            self.assertTrue(path.exists(), path)
 
     def test_one_damaged_file_does_not_stop_the_others(self):
         wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA, "fxtwitter": x_answer(x_status(media=None))})

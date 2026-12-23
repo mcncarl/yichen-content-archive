@@ -37,6 +37,9 @@ def read(work, session):
     if dig(payload, "result") != 1 or not isinstance(photo, dict) or not (atlas or clips):
         told = clean(dig(payload, "error_msg"))
         raise SaveError("not_available", "快手这次没有给出这条作品" + (f"：{told[:40]}" if told else "，可能不公开，也可能是暂时没有放行。"))
+    named = re.search(r"(?:^|&)photoId=([\w-]+)", str(photo.get("share_info") or ""))
+    if named and named[1] != work.id:
+        raise SaveError("target_mismatch", "快手返回了另一条作品，没有保存。")
     host = next((name for name in dig(payload, "atlas", "cdn") or [] if isinstance(name, str)), "tx2.a.kwimgs.com")
     return Post(
         id=work.id, url=work.url, kind="images" if atlas else "video", body=prose(photo.get("caption")) or "",

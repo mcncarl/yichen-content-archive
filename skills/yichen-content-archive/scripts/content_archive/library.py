@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from .files import SaveError, digest, new_dir, plain, read_json, replace_json, replace_text, safe_name
 
 SCHEMA = "content-archive/1"
+LEFTOVER = re.compile(r"\.speech-\w{8}|(?:metadata\.json|content\.md|transcript(?:-\d+)?\.txt)\.tmp|(?:video(?:-\d+)*\.mp4|cover\.\w+)\.part")
 FOLDER = "content-archive"
 README = """# 内容归档
 
@@ -56,13 +57,15 @@ def _sound(facts: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(facts, dict) or not isinstance(facts.get("id"), str) or str(facts.get("platform")) not in _platforms():
         return None
     texts = ("title", "author", "published_at", "saved_at", "updated_at", "source", "kind")
-    lists = ("keys", "missing", "collections", "limits", "posts", "content_sha256")
+    lists = ("keys", "missing", "collections", "limits", "posts", "content_sha256", "paragraphs")
+    if isinstance(facts.get("content_sha256"), str):
+        facts = {**facts, "content_sha256": [facts["content_sha256"]]}
     return {**facts, **{name: facts[name] if isinstance(facts.get(name), str) else None for name in texts},
             **{name: [one for one in value if isinstance(one, str)] if isinstance(value, list) else [] for name in lists for value in [facts.get(name)]},
             **{name: [one for one in value if isinstance(one, dict) and isinstance(one.get("index"), int) and isinstance(one.get("source"), str)]
                if isinstance(value, list) else [] for name in ("images", "videos") for value in [facts.get(name)]},
             **{name: facts[name] if isinstance(facts.get(name), dict) else None for name in ("transcript", "transcript_gap")},
-            "tries": facts["tries"] if isinstance(facts.get("tries"), int) else 0}
+            **{name: facts[name] if isinstance(facts.get(name), int) else 0 for name in ("tries", "run")}}
 
 
 def _platforms() -> Any:
@@ -73,7 +76,6 @@ def _platforms() -> Any:
 class Library:
     def __init__(self, root: Path, create: bool = False) -> None:
         self.root = Path(root).expanduser().absolute()
-        self.leftovers: List[Path] = []
         ours = any(_schema(path).startswith("content-archive/") for path in chain(
             [self.root / "index.json"], (folder / "metadata.json" for folder in self._works())))
         # .DS_Store and similar leftovers do not make a folder somebody else's. Neither does our own first file, cut short.
@@ -99,18 +101,29 @@ class Library:
         resting = index.get("resting") if isinstance(index, dict) else None
         # platform -> {"until": UTC time it may be asked again, "rounds": rests in a row without a success}
         self.resting: Dict[str, Dict[str, Any]] = {key: row for key, row in resting.items() if isinstance(row, dict)} if isinstance(resting, dict) else {}
+        # The runs are counted. "retry" names the run in which the current pass of --retry began.
+        numbers = [index.get("run") if isinstance(index, dict) else 0, *(row.get("run") for row in self.unavailable.values())]
+        self.retry: Dict[str, Any] = index["retry"] if isinstance(index, dict) and isinstance(index.get("retry"), dict) else {}
+        # Links that met a wall or a broken connection. That is no judgement about them, they only queue up behind the others.
+        stumbled = index.get("stumbled") if isinstance(index, dict) else None
+        self.stumbled: Dict[str, int] = {key: 1 for key in stumbled if isinstance(key, str)} if isinstance(stumbled, list) else {}
+        self.leftovers = []
         for folder in sorted(self._works()):
             facts = _sound(read_json(folder / "metadata.json"))
             if facts:
+                numbers.append(facts["run"])
+                if str(facts.get("schema")).startswith("content-archive/item"):  # nothing is ours in the folder of another program
+                    self.leftovers += [path for path in folder.iterdir() if LEFTOVER.fullmatch(path.name)]
+                    self.leftovers += (folder / "images").glob("[0-9]*.part") if facts["images"] else []
                 names, text = facts.get("content_sha256") or [], folder / "content.md"
                 # Two names mean that a run ended between the metadata and the text. Then the text may still be the older one.
                 if not text.exists() or (len(names) > 1 and digest(text) in names[1:]):
                     facts["lost_text"] = True
                 self._add(folder.relative_to(self.root).as_posix(), facts)
+        self.run = max(number for number in [0, *numbers] if isinstance(number, int)) + 1
 
     def _works(self) -> Iterator[Path]:
         """Every folder that holds a work, however the user arranged them below items/."""
-        self.leftovers = []
         stack, seen = [self.root / "items"], set()
         while stack:
             folder = stack.pop()
@@ -122,16 +135,13 @@ class Library:
             if real in seen:
                 continue
             seen.add(real)
-            below = [Path(entry.path) for entry in entries if entry.is_dir()]
             if any(entry.name == "metadata.json" for entry in entries):
-                self.leftovers += [Path(entry.path) for entry in entries if entry.name.startswith(".speech-")
-                                   or entry.name in {"metadata.json.tmp", "content.md.tmp", "video.mp4.part"}]
                 yield folder
             else:
-                stack += below
+                stack += [Path(entry.path) for entry in entries if entry.is_dir()]
 
     def prepare(self) -> None:
-        """Make room for a run. What a killed run left half done is ours to remove."""
+        """Make room for a run. What a killed run left half done under names only this program gives is ours to remove."""
         for name in ("items", "runs"):
             (self.root / name).mkdir(exist_ok=True)
         for path in self.leftovers:
@@ -200,7 +210,8 @@ class Library:
     def publish(self) -> None:
         """Rewrite both lists from what is stored."""
         listed = self.rows()
-        replace_json(self.root / "index.json", {"schema": SCHEMA, "count": len(listed), "resting": self.resting, "items": listed})
+        replace_json(self.root / "index.json", {"schema": SCHEMA, "count": len(listed), "run": self.run, "retry": self.retry,
+                                                "resting": self.resting, "stumbled": list(self.stumbled), "items": listed})
         replace_json(self.root / "unavailable.json", self.unavailable)
         gone = [row for key, row in self.unavailable.items() if key not in self.keys]
         replace_text(self.root / "index.md", _index(listed, gone))
@@ -235,18 +246,20 @@ def _index(listed: List[Dict[str, Any]], unavailable: List[Dict[str, Any]]) -> s
 
 
 def _readable(folder: Path) -> str:
-    """The words of a work as a reader sees them: no header, no Markdown signs, with a transcript that stands in its own file."""
+    """The words of a work as a reader sees them: no header, no Markdown signs. Earlier versions of the text and a
+    transcript in its own file belong to it."""
     found = []
-    for path in [folder / "content.md", *sorted(folder.glob("transcript*.txt"))]:
+    for path in [folder / "content.md", *sorted(folder.glob("content-*.md")), *sorted(folder.glob("transcript*.txt"))]:
         try:
-            found.append(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-    text = found[0] if found else ""
-    if text.startswith("---\n"):
-        text = text.partition("\n---\n")[2]
-    text = re.sub(r"\\([\\`*_\[\]<>~|])", r"\1", text.replace("**", "").replace("~~", "")).replace("&lt;", "<")
-    return "\n".join([text, *(extra for extra in found[1:] if extra.strip() not in text)])
+        if text.startswith("---\n"):
+            text = text.partition("\n---\n")[2]
+        text = re.sub(r"\\([\\`*_\[\]<>~|])", r"\1", text.replace("**", "").replace("~~", "")).replace("&lt;", "<")
+        if text.strip() and not any(text.strip() in earlier for earlier in found):
+            found.append(text)
+    return "\n".join(found)
 
 
 def _fold(text: Any) -> str:

@@ -25,7 +25,7 @@ MOBILE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/60
           "(KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1")
 MAX_PAGE = 16 * 1024 * 1024
 MAX_HOPS = 5
-TRANSIENT = frozenset({"network_error", "timeout", "incomplete_download", "certificate_error"})
+TRANSIENT = frozenset({"network_error", "timeout", "incomplete_download", "certificate_error", "server_error"})
 # Query names that identify a page or an image variant. Any other one may be a signature, a session or a sharer's
 # identity. Those are used in memory only and never written down.
 _KEPT = frozenset({"__biz", "mid", "idx", "sn", "chksm", "action", "album_id", "p", "v", "format", "name", "wx_fmt", "xsec_token",

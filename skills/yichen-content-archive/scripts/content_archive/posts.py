@@ -202,4 +202,6 @@ def usable(page: Response, name: str) -> Response:
         raise SaveError("login_required", f"{name}这次要求登录才能看，没有取到内容。", http_status=page.status)
     if page.status in {412, 429, 999}:
         raise SaveError("rate_limited", f"{name}限制了访问频率，过一会儿再试。", http_status=page.status)
+    if page.status >= 500:
+        raise SaveError("server_error", f"{name}的服务器出错了（HTTP {page.status}），过一会儿再试。", http_status=page.status)
     raise SaveError("http_error", f"{name}返回了 HTTP {page.status}。", http_status=page.status)

@@ -114,9 +114,26 @@ test("A slow next page is waited for, an error at the end is not taken for the e
   assert.notEqual(slow, x);
   assert.deepEqual([(await visit("https://x.com/i/bookmarks", slow)).count], [83]);
   const broken = x.replace("ready < 83", "ready < 40").replace("draw(); onscroll", 'document.body.insertAdjacentHTML("beforeend", "<p>Something went wrong. Try reloading.</p>"); draw(); onscroll');
-  const got = await visit("https://x.com/i/bookmarks", broken);
+  const aside = "<aside><p>" + "Trends for you. ".repeat(60) + "</p></aside>";  // the real page goes on beside and below the list
+  const got = await visit("https://x.com/i/bookmarks", broken.replace("</body>", aside + "</body>"));
   assert.deepEqual([got.status, got.count], ["stopped", 40]);
   assert.match(got.message, /加载出错.*不完整/);
+});
+
+test("A bookmark that talks about errors is no error", {skip}, async () => {
+  const words = x.replace("name</a>", "name</a> <p>Something went wrong with my build</p>");
+  assert.notEqual(words, x);
+  assert.deepEqual([(await visit("https://x.com/i/bookmarks", words)).status], ["done"]);
+});
+
+test("A click on the tab next to the favourites ends the run as well", {skip}, async () => {
+  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", douyin, {}, async (page) => {
+    await page.waitForFunction(() => window.__contentArchive.count > 0);
+    await page.evaluate(() => { history.pushState({}, "", "/user/self?showTab=like");
+      document.getElementById("list").innerHTML = '<li style="height:100px"><a style="display:block;height:90px" href="/video/7111111111111111111">liked</a></li>'; });
+  });
+  assert.equal(got.status, "stopped");
+  assert.ok(got.count > 0 && !got.links.some((link) => link.includes("7111111111111111111")));
 });
 
 test("Leaving the page ends the run, and nothing of the next page gets into the list", {skip}, async () => {

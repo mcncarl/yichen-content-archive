@@ -1,6 +1,7 @@
 """Whole runs: first save, repeated runs, gaps, refusals, interruptions. Contents are invented, nothing goes online."""
 import json
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from content_archive import files, save
@@ -123,6 +124,13 @@ class RepeatedRunTests(ArchiveCase):
         self.assertIn("](images/002.png)", text)
         self.assertEqual((facts["missing"], "tries" in facts, "not_saved" in text), ([], False, False))
 
+    def test_a_gap_that_the_next_run_can_fill_is_announced(self):
+        wire = online(self, {"iesdouyin.com": douyin(images=[{"url_list": ["https://p3.douyinpic.com/1.png"]}]), "/1.png": TimeoutError()})
+        out = self.save(DOUYIN)
+        self.assertEqual((out["items"][0]["missing"], out["again"]), (["images:1:timeout"], "now"))
+        wire.answers["/1.png"] = [picture]
+        self.assertNotIn("again", self.save(DOUYIN))
+
     def test_a_gap_that_never_closes_is_given_up_until_asked(self):
         wire = online(self, {"iesdouyin.com": douyin(images=[{"url_list": ["https://p3.douyinpic.com/1.png"]}]), "/1.png": page("", status=503)})
         runs = []
@@ -187,9 +195,22 @@ class ChangedOriginalTests(ArchiveCase):
         wire.answers.update({"iesdouyin.com": [post("second-picture", "third-picture")], "second-picture": [lambda: picture(pixel["second-picture"])]})
         self.assertEqual(self.save(DOUYIN)["items"][0]["status"], "saved")
         folder, (text, facts) = self.library / row["path"], self.item(row)
-        self.assertEqual([(folder / item["path"]).read_bytes() for item in facts["images"]], [pixel["second-picture"], pixel["third-picture"]])
-        self.assertEqual((folder / "images/001.png").read_bytes(), pixel["first-picture"])  # what was saved is never replaced
-        self.assertLess(text.index(facts["images"][0]["path"]), text.index(facts["images"][1]["path"]))
+        self.assertEqual([((folder / item["path"]).read_bytes(), item.get("gone", False)) for item in facts["images"]],
+                         [(pixel["second-picture"], False), (pixel["third-picture"], False), (pixel["first-picture"], True)])
+        places = [text.index(f"]({item['path']})") for item in facts["images"]]  # the one the author removed is still shown, after the others
+        self.assertEqual(places, sorted(places))
+        self.assertLess(places[1], text.index("现在原帖里没有的图"))
+        self.assertLess(text.index("现在原帖里没有的图"), places[2])
+
+    def test_addresses_that_look_alike_never_make_three_pictures_one(self):
+        def post(names):
+            return douyin(images=[{"url_list": [f"https://p3.douyinpic.com/{name}/a-very-long-part-that-is-the-same.webp"]} for name in names])
+        wire = online(self, {"iesdouyin.com": post("ab"), "/a/": lambda: picture(PNG + b"a"), "/b/": ConnectionResetError()})
+        row = self.save(DOUYIN)["items"][0]
+        wire.answers["/b/"] = [lambda: picture(PNG + b"b")]
+        self.save(DOUYIN)
+        folder, facts = self.library / row["path"], self.item(row)[1]
+        self.assertEqual([(folder / item["path"]).read_bytes()[-1:] for item in facts["images"] if not item.get("gone")], [b"a", b"b"])
 
     def test_a_crash_between_metadata_and_text_does_not_freeze_the_text(self):
         wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA, "douyinvod.com": page("", status=503)})
@@ -249,6 +270,23 @@ class ChangedOriginalTests(ArchiveCase):
         self.assertIn("现在有了全文", self.item(out["items"][0])[0])
 
 
+    def test_the_earlier_text_is_still_found(self):
+        wire = online(self, {"iesdouyin.com": douyin(desc="铸铁锅的完整做法"), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN, "--media", "none")["items"][0]
+        wire.answers["iesdouyin.com"] = [douyin(desc="看主页")]
+        self.save(DOUYIN)
+        self.assertEqual([hit["path"] for hit in self.run_cli("search", "铸铁锅")["items"]], [row["path"]])
+
+    def test_what_changes_by_itself_is_no_new_version(self):
+        def vote(total, share):
+            return x_answer(x_status(poll={"choices": [{"label": "甲", "percentage": share}, {"label": "乙", "percentage": 100 - share}], "total_votes": total}))
+        wire = online(self, {"fxtwitter": vote(10, 60), "pbs.twimg.com": picture()})
+        self.save(X, "--media", "none")
+        wire.answers["fxtwitter"] = [vote(99, 71)]
+        self.assertNotIn("earlier_text", self.save(X)["items"][0])
+        self.assertIn("71%", self.item(self.save(X, "--preview") and Library(self.library).rows()[0])[0])
+
+
 class ThreadTests(ArchiveCase):
     posts = [x_status(str(1000000001 + n), text=text, media=None) for n, text in enumerate(("主帖", "第二条：全部步骤", "第三条：结论"))]
     branch = x_status("1000000050", text="另一条回复", media=None)
@@ -271,7 +309,7 @@ class ThreadTests(ArchiveCase):
         row = self.save(self.link(1000000002))["items"][0]
         self.assertNotIn("第三条", self.item(row)[0])
         again = self.save(self.link(1000000001))["items"][0]
-        self.assertEqual((again["path"], "第三条：结论" in self.item(row)[0]), (row["path"], True))
+        self.assertEqual((again["path"], "第三条：结论" in self.item(row)[0], "earlier_text" in again), (row["path"], True, False))  # longer, not rewritten
         self.assertEqual(self.save(*map(self.link, (1000000001, 1000000002, 1000000003)))["counts"], {"links": 3, "existing": 3})
         self.assertEqual(len(wire.seen), 2)
 
@@ -384,6 +422,110 @@ class RefusalTests(ArchiveCase):
                 self.assertNotIn("again", out)
                 self.assertTrue(out["next"])
 
+    def until_done(self, *argv, turns=30):
+        """Do what the guide asks an agent to do. Return the number of runs and of waits."""
+        waits = 0
+        for turn in range(turns):
+            with self.minutes_later(waits * 31):
+                out = self.run_cli_any("save", *argv)
+            waits += out.get("again") == "later"
+            if not out.get("again"):
+                return turn + 1, waits, out
+        self.fail(f"still going after {turns} runs: {out}")
+
+    def test_a_pass_of_retry_gives_every_link_one_chance_and_ends(self):
+        wire = online(self, {"iesdouyin.com": page("", status=404)})
+        self.until_done(*works(40))
+        for _ in range(2):  # every new pass asks again
+            wire.seen.clear()
+            runs, waits, out = self.until_done(*works(40), "--retry")
+            self.assertEqual((runs, waits, out["counts"]), (2, 0, {"links": 40, "unavailable": 40}))
+            self.assertEqual(sorted(wire.urls), sorted(set(wire.urls)))
+            self.assertEqual(len(wire.urls), 40)
+
+    def test_a_pass_of_retry_ends_in_front_of_a_wall_as_well(self):
+        wire = online(self, {"iesdouyin.com": page('<script src="https://x/waf-jschallenge/a.js"></script>')})
+        self.until_done(*works(9))
+        wire.seen.clear()
+        runs, waits, out = self.until_done(*works(9), "--retry")
+        self.assertLessEqual((waits, len(wire.seen)), (3, 8))
+        self.assertTrue(out["next"])
+
+    def test_a_short_list_survives_a_long_wall(self):
+        wire = online(self, {"iesdouyin.com": page('<script src="https://x/waf-jschallenge/a.js"></script>')})
+        self.until_done(*works(2))
+        wire.answers.update({key: [value] for key, value in any_douyin(2).items()})
+        del wire.answers["iesdouyin.com"]
+        with self.minutes_later(24 * 60):
+            self.assertEqual(self.save(*works(2))["counts"], {"links": 2, "saved": 2})
+
+    def test_a_few_broken_links_at_the_top_do_not_block_the_platform(self):
+        links = [f"https://x.com/a/status/10000000{n:02d}" for n in range(12)]
+        answers = {f"/thread/10000000{n:02d}": page("", status=500) if n < 4 else x_answer(x_status(f"10000000{n:02d}", media=None)) for n in range(12)}
+        online(self, answers)
+        runs, waits, out = self.until_done(*links)
+        self.assertEqual(len(Library(self.library).rows()), 8)
+        self.assertLessEqual(waits, 4)
+
+    def test_a_server_in_trouble_is_no_judgement_about_the_post(self):
+        wire = online(self, {"fxtwitter": page("", status=502)})
+        for turn in range(5):
+            with self.minutes_later(turn * 24 * 60):
+                out = self.save(X, code=None)
+        self.assertNotIn("删了", " ".join(out["next"]))
+        wire.answers["fxtwitter"] = [x_answer(x_status(media=None))]
+        with self.minutes_later(9 * 24 * 60):
+            self.assertEqual(self.save(X)["counts"], {"links": 1, "saved": 1})
+
+    def notes(self, count, gone=()):
+        link = "https://www.xiaohongshu.com/explore/{:024x}?xsec_token=T".format
+        empty = page("<script>window.__INITIAL_STATE__={}</script>")
+
+        def note(number):
+            return page('<script>window.__INITIAL_STATE__=' + json.dumps({"noteData": {"data": {"noteData": {"noteId": f"{number:024x}", "desc": f"第{number}条"}}}}) + "</script>")
+        return [link(n) for n in range(count)], {f"/{n:024x}": empty if n in gone else note(n) for n in range(count)}
+
+    def test_deleted_notes_do_not_make_the_user_wait(self):
+        links, answers = self.notes(60, gone=range(3, 60, 7))
+        online(self, answers)
+        runs, waits, out = self.until_done(*links)
+        self.assertEqual((waits, len(Library(self.library).rows())), (0, 51))
+        for _ in range(3):
+            runs, waits, out = self.until_done(*links)
+            self.assertLessEqual(waits, 0)
+        self.assertEqual(out["counts"], {"links": 60, "existing": 51, "unavailable": 9})
+
+    def test_a_list_that_lay_too_long_is_to_be_exported_again(self):
+        links, answers = self.notes(20, gone=range(20))
+        online(self, answers)
+        out = self.save(*links)
+        self.assertEqual((out["counts"], out["again"]), ({"links": 20, "failed": 3, "remaining": 17}, "later"))
+        self.assertIn("重新导出", " ".join(out["next"]))
+
+    def test_one_dead_work_under_two_addresses_is_settled(self):
+        pairs = [address for link in works(3) for address in (link, link.replace("/video/", "/note/"))]
+        for name, answer in (("deleted", page("", status=404)), ("unclear", page("<html>changed</html>"))):
+            with self.subTest(name=name):
+                self.library = self.root / f"kept-{name}"
+                wire = online(self, {"iesdouyin.com": answer})
+                for turn in range(12):
+                    with self.minutes_later(turn * 24 * 60):
+                        self.save(*pairs, code=None)
+                    asked = len(wire.seen)
+                self.assertLessEqual(asked, 18)
+                wire.seen.clear()
+                self.save(*pairs, code=None)
+                self.assertEqual(wire.seen, [])
+
+    def test_a_newer_program_asks_a_changed_platform_again_at_once(self):
+        wire = online(self, {"iesdouyin.com": page("<html>changed</html>")})
+        self.save(*works(4))
+        wire.answers.update({key: [value] for key, value in any_douyin(4).items()})
+        del wire.answers["iesdouyin.com"]
+        self.assertEqual(self.save(*works(4))["counts"], {"links": 4, "remaining": 4})
+        with patch.object(save, "__version__", "99"):
+            self.assertEqual(self.save(*works(4))["counts"], {"links": 4, "saved": 4})
+
     def test_retry_asks_again_and_still_stops_in_front_of_a_wall(self):
         wire = online(self, {"iesdouyin.com": page('<script src="https://x/waf-jschallenge/a.js"></script>')})
         self.save(*works(9))
@@ -426,7 +568,7 @@ class RefusalTests(ArchiveCase):
     def test_what_is_stored_stays_when_the_original_disappears(self):
         wire = online(self, {"iesdouyin.com": [douyin(), GONE], **DOUYIN_MEDIA, "douyinvod.com": page("", status=503)})
         row = self.save(DOUYIN)["items"][0]
-        self.assertEqual(row["missing"], ["videos:1:http_error"])
+        self.assertEqual(row["missing"], ["videos:1:server_error"])
         self.save(DOUYIN, code=1)
         before = len(wire.seen)
         self.assertEqual((self.save(DOUYIN)["counts"], len(wire.seen)), ({"links": 1, "existing": 1}, before))
@@ -446,6 +588,7 @@ class RefusalTests(ArchiveCase):
             usage.return_value.free = 10 ** 6
             out = self.save(*works(2))
         self.assertEqual((out["counts"], wire.seen), ({"links": 2, "remaining": 2}, []))
+        self.assertEqual(save.SPARE, 1024 ** 3)
         self.assertIn("磁盘", out["next"][0])
 
 
@@ -483,6 +626,22 @@ class InterruptionTests(ArchiveCase):
         wire.answers["douyinvod.com"] = [clip]
         self.assertEqual(self.save(*works(2))["counts"], {"links": 2, "saved": 2})
         self.assertEqual(len(list((self.library / "items/douyin").iterdir())), 2)
+
+    def test_what_another_run_stored_a_moment_ago_counts(self):
+        wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.save(DOUYIN)
+        self.library.rename(self.root / "other")
+        self.save(X.replace("x.com/someone", "example.com"), code=1)  # an empty library
+        real = Library.locked
+
+        @contextmanager
+        def late(library):
+            with real(library):  # the other run ended while this one was waiting to begin
+                (self.root / "other/items/douyin").rename(library.root / "items/douyin")
+                yield
+        wire.seen.clear()
+        with patch.object(Library, "locked", late):
+            self.assertEqual((self.save(DOUYIN)["counts"], wire.seen), ({"links": 1, "existing": 1}, []))
 
     def test_a_second_writer_is_turned_away(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})

@@ -115,17 +115,25 @@
   const show = (text) => { badge.textContent = text; };
 
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // The tab next to the favourites often has the same path, so the page is judged as a whole.
+  const start = location.pathname;
+  const away = () => location.pathname !== start || (!options.anyPage && !site.here());
+
+  // A list that could not load says so in a short line of its own, outside of the posts.
+  const trouble = () => [...document.querySelectorAll("div,span,p,button")].some((e) => !e.children.length && e.textContent.length < 60
+    && /出错了|加载失败|点击重试|Something went wrong|Try reloading/i.test(e.textContent) && shown(e) && !e.closest("article,section,li,a"));
+
   // A slow next page looks like the end of the list. Only after about half a minute without anything new is it one.
   const PATIENCE = 8;
   async function run() {
-    const end = Date.now() + options.minutes * 60000, place = location.pathname;
+    const end = Date.now() + options.minutes * 60000;
     let why = "";
     document.body.append(badge);
     let list = scroller(collect());
     list.scrollTop = 0;
     await wait(options.settle);
     for (let quiet = 0; state.status === "running" && quiet < PATIENCE;) {
-      if (location.pathname !== place) {  // links of another page are none of the user's favourites
+      if (away()) {  // links of another page or tab are none of the user's favourites
         state.stop();
         why = "页面被切走了，";
         break;
@@ -139,16 +147,16 @@
       await wait(bottom ? options.settle * (1 + quiet / 2) : options.pause || site.pause);
       list.scrollTop += Math.max(200, list.clientHeight * 0.7);
       await wait(bottom ? options.settle / 3 : 0);
-      if (location.pathname === place) collect();
+      if (!away()) collect();
       quiet = bottom && found.size === before && list.scrollHeight === height ? quiet + 1 : 0;
       if (Date.now() > end) {
         state.stop();
         why = `到了 ${options.minutes} 分钟的上限，`;
       }
     }
-    if (state.status === "running" && /出错了|加载失败|点击重试|Something went wrong|Try reloading/i.test((list.innerText || "").slice(-300))) {
+    if (state.status === "running" && trouble()) {
       state.status = "stopped";
-      why = "页面底部显示加载出错，刷新后再运行一次，";
+      why = "页面显示加载出错，刷新后再运行一次，";
     }
     if (state.status === "running") state.status = "done";
     const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";

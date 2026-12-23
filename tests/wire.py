@@ -113,7 +113,8 @@ class ArchiveCase(unittest.TestCase):
         out, self.progress = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(self.progress):
             result = cli.main([*argv, "--library", str(self.library)])
-        self.assertEqual(result, code, out.getvalue())
+        if code is not None:
+            self.assertEqual(result, code, out.getvalue())
         return json.loads(out.getvalue())
 
     def run_cli_any(self, *argv):

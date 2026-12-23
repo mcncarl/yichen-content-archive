@@ -99,7 +99,8 @@ class ShortLinkTests(unittest.TestCase):
                 self.assertEqual(self.follow(link, answers).key, key)
 
     def test_a_dead_or_foreign_target_stops(self):
-        for answer, code in ((page("gone"), "not_found"), (moved("https://evil.example/video/7611845735025364265"), "unsupported"),
+        for answer, code in ((page("gone"), "not_available"), (page("", status=404), "not_found"), (page("", status=429), "rate_limited"), (page("", status=502), "server_error"),
+                             (page('<script src="https://x/waf-jschallenge/a.js"></script>'), "rate_limited"), (moved("https://evil.example/video/7611845735025364265"), "unsupported"),
                              (moved("https://x.com/a/status/1"), "unexpected_redirect"), (moved("https://v.douyin.com/again/"), "unexpected_redirect"),
                              (moved("https://www.douyin.com/"), "wrong_link_type")):
             with self.subTest(code=code), self.assertRaises(SaveError) as caught:

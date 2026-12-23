@@ -1412,7 +1412,8 @@ def read(url: str, session: Any) -> Tuple[KnownArticle, PageExtraction]:
     if response.status == 429:
         raise SaveError("rate_limited", REASONS["rate_limited"])
     if response.status != 200:
-        raise SaveError("http_error", REASONS["http_error"], http_status=response.status)
+        code = "server_error" if response.status >= 500 else "http_error"
+        raise SaveError(code, REASONS["http_error"], http_status=response.status)
     if (final.hostname or "").lower().rstrip(".") != ARTICLE_HOST or not re.fullmatch(r"/s(?:/[\w-]+)?/?", final.path):
         raise SaveError("unexpected_redirect", REASONS["unexpected_redirect"])
     content_type = response.headers.get("content-type", "").lower()

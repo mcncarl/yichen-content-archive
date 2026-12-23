@@ -527,7 +527,7 @@ class ReadTests(unittest.TestCase):
     def test_page_states_and_upstream_answers_keep_their_own_reason(self):
         captcha = "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=SECRET"
         cases = ((html_page(VERIFY_HTML), "blocked_or_verification"), (html_page(DELETED_HTML), "deleted_or_unavailable"),
-                 (html_page("", status=429), "rate_limited"), (html_page("", status=503), "http_error"),
+                 (html_page("", status=429), "rate_limited"), (html_page("", status=503), "server_error"), (html_page("", status=451), "http_error"),
                  (Answer(b"{}", kind="application/json"), "unexpected_type"),
                  ([moved(captcha), html_page("")], "blocked_or_verification"),
                  ([moved("https://mp.weixin.qq.com/mp/profile_ext?action=home"), html_page(article_html())], "unexpected_redirect"),

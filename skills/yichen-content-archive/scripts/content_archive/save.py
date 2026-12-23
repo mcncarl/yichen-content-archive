@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from . import companions, media
+from . import __version__, companions, media
 from .files import SaveError, digest, document, free_name, replace_text, text_digest, with_name
 from .library import Library, local_day
 from .net import TRANSIENT, Session, recorded, retry
@@ -22,10 +22,10 @@ from .readers import READERS, follow, identify, ready
 # How much a failure counts. A platform that reaches PATIENCE without a success in between is left alone for a while,
 # so running the same command again and again neither annoys it nor turns in circles.
 REFUSALS = {"rate_limited": 2, "blocked_or_verification": 2, "login_required": 1, "not_available": 1, "network_error": 1,
-            "timeout": 1, "certificate_error": 1, "http_error": 1, "unexpected_response": 1}
+            "timeout": 1, "certificate_error": 1, "server_error": 1, "http_error": 1, "unexpected_response": 1}
 WALLS = frozenset({"rate_limited", "blocked_or_verification"})
 PATIENCE = 3
-REST, LONG_REST = timedelta(minutes=30), timedelta(hours=12)
+REST, LONG_REST, PASS = timedelta(minutes=30), timedelta(hours=12), timedelta(hours=24)
 ROUNDS = 3  # rests in a row without one success before a platform is given up for the long rest
 TRIES = 3  # after this many attempts without progress a link or a gap waits for --retry
 GAP = 1.0  # seconds between two works of one platform
@@ -56,8 +56,13 @@ def now(later: timedelta = timedelta()) -> str:
 
 
 def settled(entry: Dict[str, Any], source: str) -> bool:
-    """Whether asking for a refused link again is pointless. A new access token in the link deserves a new try."""
-    return entry.get("source") == source and (entry.get("reason") in FINAL or entry.get("tries", 0) >= TRIES)
+    """Whether asking for a refused link again is pointless.
+
+    A work that was deleted is gone under each of its addresses. For anything less clear every address, such as one with a
+    newer access token, gets attempts of its own.
+    """
+    reason, tried = entry.get("reason"), entry.get("tried") if isinstance(entry.get("tried"), dict) else {}
+    return (reason in FINAL and reason != "link_invalid_or_expired") or tried.get(source, 0) >= (1 if reason in FINAL else TRIES)
 
 
 def needed(facts: Dict[str, Any], wish: Wish) -> Optional[str]:
@@ -74,10 +79,31 @@ def needed(facts: Dict[str, Any], wish: Wish) -> Optional[str]:
     if (facts.get("lost_text") or (facts.get("text_gap") and (wish.again or fresh)) or (wish.media != "none" and any(open_(row, row.get("missing")) for row in pictures))
             or (wish.media == "all" and any(open_(row, row.get("missing")) for row in clips))):
         return "read"
-    words, gap = facts.get("transcript") or {}, facts.get("transcript_gap") or {}
-    if wish.engine and clips and ((not words and (not gap or open_(gap, gap.get("reason")))) or (words.get("partial") and wish.again)):
+    if wordless(facts, wish):
         return "speech" if all(row.get("path") for row in clips) else "read"
     return None
+
+
+def wordless(facts: Dict[str, Any], wish: Wish) -> bool:
+    """Whether the videos of a work are to be transcribed now. Nothing else that it lacks matters here, since an engine may
+    cost money."""
+    words, gap = facts.get("transcript") or {}, facts.get("transcript_gap") or {}
+    if not wish.engine or not facts["videos"]:
+        return False
+    if words:
+        return wish.again and incomplete(facts)
+    reason = gap.get("reason")
+    if reason == "no_speech":  # an answer, not a failure. Only another engine may see it differently
+        return wish.again and gap.get("engine") != wish.engine
+    return (not reason or wish.again or (reason in OPEN and facts.get("tries", 0) < TRIES)
+            or (reason == "video_too_large" and wish.megabytes > gap.get("megabytes", wish.megabytes))
+            or (reason == "out_of_time" and wish.minutes > gap.get("minutes", wish.minutes)))
+
+
+def incomplete(facts: Dict[str, Any]) -> bool:
+    """Whether the transcript covers less than all videos. A thread may have grown since."""
+    words = facts.get("transcript") or {}
+    return bool(words) and (bool(words.get("partial")) or words.get("videos", len(facts["videos"])) < len(facts["videos"]))
 
 
 def gaps(facts: Dict[str, Any]) -> List[str]:
@@ -86,40 +112,56 @@ def gaps(facts: Dict[str, Any]) -> List[str]:
     for kind in ("images", "videos"):
         reasons = [row["missing"] for row in facts[kind] if row.get("missing", "not_requested") != "not_requested"]
         found += [f"{kind}:{len(reasons)}:{reasons[0]}"] if reasons else []
-    words = facts.get("transcript") or {}
-    if words.get("partial"):
+    if incomplete(facts):
         found.append("transcript:partial")
-    elif facts.get("transcript_gap") and not words:
+    elif facts.get("transcript_gap") and not facts.get("transcript"):
         found.append("transcript:" + facts["transcript_gap"]["reason"])
     return found
 
 
 def _mark(url: str) -> str:
     """The part of a file's address that stays while hosts, signatures and sizes change."""
-    return max(re.split(r"[/!~?]", urllib.parse.urlsplit(url).path), key=len)
+    return max(re.split(r"[!~]", urllib.parse.urlsplit(url).path)[0].split("/"), key=len)
 
 
 def _records(old: Dict[str, Any], place: Path, kind: str, urls: List[str], wanted: bool) -> List[Dict[str, Any]]:
-    """One line per file, in reading order. A stored file is kept only for the picture or video it really shows.
+    """One line per file, in reading order. A stored file is kept only for the picture or video it really shows, and one
+    that the post no longer contains follows at the end.
 
     The name of a file is chosen and written down before its download. A run that was killed right after the download
     has left a complete file under that name, and the next run takes it over.
     """
-    had: Dict[str, str] = {}
+    had: List[Tuple[str, Dict[str, Any], str]] = []
     for row in old.get(kind, []):
         arrived = with_name(place, row["name"]) if row.get("name") else []
         path = row.get("path") or (arrived[0].relative_to(place).as_posix() if len(arrived) == 1 else None)
         if path and (place / path).is_file():
-            had[_mark(row["source"])] = path
+            had.append((_mark(row["source"]), row, path))
+    marks = [_mark(recorded(url)) for url in urls]
     if kind == "videos" and len(urls) == len(old.get(kind, [])) == 1 and had:
-        had = {_mark(recorded(urls[0])): next(iter(had.values()))}
-    found = []
-    for index, url in enumerate(urls, 1):
-        path = had.get(_mark(recorded(url)))
+        had = [(marks[0], had[0][1], had[0][2])]
+    found, used = [], set()
+    for index, (url, mark) in enumerate(zip(urls, marks), 1):
+        # Two different files under one mark mean that the mark says nothing. Then a new download is the safe way.
+        same = {path for other, _, path in had if other == mark}
+        alike = {recorded(other) for other, its in zip(urls, marks) if its == mark}
+        path = next(iter(same)) if len(same) == 1 and len(alike) == 1 else None
+        used.add(path)
         name = f"images/{index:03d}" if kind == "images" else "video" if len(urls) == 1 else f"video-{index}"
         found.append({"index": index, "source": recorded(url), **(
             {"path": path} if path else {"missing": "interrupted", "name": free_name(place, name)} if wanted else {"missing": "not_requested"})})
+    for _, row, path in had:
+        if path not in used:
+            used.add(path)
+            found.append({"index": len(found) + 1, "source": row["source"], "path": path, "gone": True})
     return found
+
+
+def _paragraphs(title: Optional[str], body: str) -> List[str]:
+    """A short sign for every paragraph of words, without what changes by itself: addresses, thread counters, votes."""
+    body = re.sub(r"投票（共 \d+ 票）：(?:\s*- [^\n]*)+", "", re.sub(r"!\[[^\]\n]*\]\([^)\n]*\)|\[\d+/\d+\]\([^)\n]*\)", "", body))
+    texts = [re.sub(r"\]\([^)\n]*\)|[\s>]+", "", text) for text in [title or "", *re.split(r"\n\s*\n", body)]]
+    return list(dict.fromkeys(text_digest(text)[:12] for text in texts if text and text != "---"))
 
 
 def store(library: Library, session: Session, platform: str, post: Post, keys: List[str], folder: Optional[str],
@@ -141,15 +183,17 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
         "cover": old.get("cover"), "transcript": old.get("transcript"), "transcript_gap": old.get("transcript_gap"),
         "limits": [note for note in post.notes if not note.startswith("text:")], "content_sha256": old.get("content_sha256"),
         "text_gap": next((note for note in post.notes if note.startswith("text:")), None),
-        "body_sha256": text_digest(re.sub(r"\]\([^)\n]*\)|\s+", "", post.body)),
-        "tries": old.get("tries", 0) + 1,  # counted before the work starts, so that a killed run counts as well
+        "paragraphs": _paragraphs(post.title, post.body), "tries": old.get("tries", 0), "run": library.run,
     }
     before = _count(facts)
-    if old.get("body_sha256", facts["body_sha256"]) != facts["body_sha256"]:
+    if not old.get("text_gap") and not set(old.get("paragraphs", [])) <= set(facts["paragraphs"]):
         remarks.update(_put_aside(place, old))
     words = _words(place, facts)
     if post.captions and not words:
-        words, facts["transcript"], facts["transcript_gap"] = post.captions, _keep_words(place, {"source": "captions"}, post.captions), None
+        record = {"source": "captions", "videos": len(post.videos)}
+        words, facts["transcript"], facts["transcript_gap"] = post.captions, _keep_words(place, record, post.captions), None
+    listen = wordless(facts, wish)
+    facts["tries"] += 1  # counted before the work starts, so that a killed run counts as well
 
     def mirrors(url: str) -> List[str]:
         return [url, *post.mirrors.get(url, [])]
@@ -166,7 +210,8 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
         raise
     try:
         if wish.media != "none":
-            facts["images"] = media.save_images(session, reader, [mirrors(url) for url in post.images], place, facts["images"])
+            rows, older = facts["images"][:len(post.images)], facts["images"][len(post.images):]
+            facts["images"] = media.save_images(session, reader, [mirrors(url) for url in post.images], place, rows) + older
             facts["cover"] = media.save_cover(session, reader, post.cover, place)
         for row, url in zip(facts["videos"], post.videos) if wish.media == "all" else ():
             if not row.get("path"):
@@ -177,7 +222,7 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
                     row.update(missing=exc.code, **_numbers(exc, wish))
     finally:
         write()
-    if wish.engine and post.videos and needed(facts, wish) in {"speech", "read"} and not (facts["transcript"] or {}).get("source") == "captions":
+    if listen:
         remarks.update(speak(library, folder, wish, deadline, lambda row, spare: media.save_video(
             session, reader, mirrors(post.videos[row["index"] - 1]), spare / f"video-{row['index']}.mp4", wish.megabytes, deadline)))
     _finish(library, folder, before)
@@ -187,8 +232,8 @@ def store(library: Library, session: Session, platform: str, post: Post, keys: L
 def speak(library: Library, folder: str, wish: Wish, deadline: float,
           fetch: Optional[Callable[[Dict[str, Any], Path], Path]] = None) -> Dict[str, Any]:
     """Add the words of every video of a stored work. A video that is not kept is fetched for the moment only."""
-    facts, place, engine = {**library.items[folder]}, library.root / folder, wish.engine or ""
-    texts, record, failed = [], {}, None
+    facts, place, engine = {**library.items[folder], "run": library.run}, library.root / folder, wish.engine or ""
+    texts, record, failed, earlier = [], {}, None, facts.get("transcript")
     try:
         if companions.find_asr() is None:  # before anything is downloaded for it
             raise SaveError("companion_missing", "转文字要用 yichen-asr，还没有安装。", install=companions.ASR_INSTALL)
@@ -203,12 +248,14 @@ def speak(library: Library, folder: str, wish: Wish, deadline: float,
                 texts.append(text)
     except SaveError as exc:
         failed = exc
-    facts["transcript_gap"] = {"reason": failed.code, **_numbers(failed, wish)} if failed and not texts else None
+        if exc.code == "out_of_time" and engine != "whisper" and exc.details.get("started"):
+            exc.code = "paid_run_interrupted"
+    facts["transcript_gap"] = {"reason": failed.code, "engine": engine, **_numbers(failed, wish)} if failed and not texts and not earlier else None
     text = None
-    if texts:
+    if texts and not (failed and earlier and len("".join(texts)) <= len(_words(place, facts) or "")):  # half a transcript never replaces a longer one
         words = "\n\n".join(texts)
         known = (place / "content.md").read_text(encoding="utf-8") if (place / "content.md").exists() else ""
-        facts["transcript"] = _keep_words(place, {**(facts.get("transcript") or {}), "partial": None, **record,
+        facts["transcript"] = _keep_words(place, {**(earlier or {}), "partial": None, **record, "videos": len(facts["videos"]),
                                                   **({"partial": failed.code} if failed else {})}, words)
         text = known.split(HEADING)[0].rstrip() + _section(facts, words)
     kept = _write(library, folder, facts, text)
@@ -321,6 +368,9 @@ def content(post: Post, facts: Dict[str, Any], words: Optional[str]) -> str:
     parts += [f"[视频{'' if len(facts['videos']) == 1 else ' ' + str(row['index'])}]({row['path']})" for row in clips]
     if facts["videos"] and not clips:
         parts.append("（视频没有存在本地，见来源链接。）")
+    older = [f"![]({row['path']})" for row in facts["images"] if row.get("gone")]
+    if older:
+        parts.append("以前存过、现在原帖里没有的图：\n\n" + "\n\n".join(older))
     lacks = [gap for gap in gaps(facts) if not gap.startswith("transcript:")] + facts["limits"]
     fields = [("title", facts["title"]), ("platform", READERS[facts["platform"]].NAME), ("author", facts["author"]),
               ("published_at", facts["published_at"]), ("source", facts["source"]), ("saved_at", facts["saved_at"]),
@@ -333,19 +383,23 @@ class Run:
 
     def __init__(self, library: Library, wish: Wish, limit: int) -> None:
         self.library, self.wish, self.limit = library, wish, limit
-        self.deadline = time.monotonic() + wish.minutes * 60
+        self.deadline = 0.0
         self.rows: List[Dict[str, Any]] = []
         self.sessions: Dict[str, Session] = {}
         self.refusals: Dict[str, int] = {}
         self.last: Dict[str, float] = {}
         self.asked: Set[str] = set()  # platforms that got a request
         self.good: Set[str] = set()  # and gave something
+        self.walls: List[Tuple[Work, Dict[str, Any], SaveError]] = []
         self.worked = 0
         self.stopped: Optional[str] = None
 
     def go(self, links: List[str]) -> None:
-        if self.wish.again:
-            self.library.resting.clear()
+        library = self.library
+        if self.wish.again and library.retry.get("until", "") <= now():  # the first run of a pass of --retry
+            library.retry = {"run": library.run, "until": now(PASS)}
+            for rest in library.resting.values():
+                rest["until"] = ""
         first: Dict[str, Dict[str, Any]] = {}
         tasks: List[Tuple[int, int, Work, Dict[str, Any]]] = []
         for number, link in enumerate(links, 1):
@@ -366,19 +420,28 @@ class Run:
                 row.update(status="repeated", same_as=twin["input"])
                 if row["source"] != twin["source"]:  # such as a newer access token, for the case that the first one fails
                     tasks.append((3, number, work, row))
+        self.deadline = time.monotonic() + self.wish.minutes * 60  # reading a large library costs none of it
         for rank, _, work, row in sorted(tasks, key=lambda task: task[:2]):
             if rank < 3 or (first[work.key]["status"] in {"failed", "unavailable"} and self._plan(work, row) is not None):
                 self._do(work, row)
         self._close()
 
+    def _wish_for(self, work: Work, folder: Optional[str]) -> Wish:
+        """--retry gives every work one new chance. A long list takes several runs of the same command, and what was tried
+        since the first of them is not tried over and over."""
+        if not self.wish.again:
+            return self.wish
+        tried = max(int(self.library.unavailable.get(work.key, {}).get("run") or 0), self.library.items[folder]["run"] if folder else 0)
+        return self.wish._replace(again=tried < self.library.retry["run"])
+
     def _plan(self, work: Work, row: Dict[str, Any]) -> Optional[int]:
         """Decide without any request. None means the row is finished, a small number means the work comes early."""
         library, folder = self.library, self.library.find(work.key)
-        known = library.unavailable.get(work.key, {})
-        gone = settled(known, recorded(work.url)) and not self.wish.again
-        if folder and self.wish.again:
+        known, wish = library.unavailable.get(work.key, {}), self._wish_for(work, folder)
+        gone = settled(known, recorded(work.url)) and not wish.again
+        if folder and wish.again:
             library.notice_lost(folder)
-        task = needed(library.items[folder], self.wish) if folder else "read"
+        task = needed(library.items[folder], wish) if folder else "read"
         if folder and (task is None or (task == "read" and gone)):
             self._existing(folder, work.key, row)
             return None
@@ -392,15 +455,16 @@ class Run:
                 row.update(status="unavailable", reason=known["reason"], message=known.get("message"))
                 return None
         row.update(status="remaining")
-        return 2 if known else 1 if folder else 0
+        return 2 if known or work.key in library.stumbled else 1 if folder else 0
 
     def _do(self, work: Work, row: Dict[str, Any]) -> None:
         library, reader = self.library, READERS[work.platform]
         if self._plan(work, row) is None:  # an earlier work of this run may have settled it
             return
         folder = library.find(work.key)
-        speech = bool(folder) and needed(library.items[folder or ""], self.wish) == "speech"
-        if not speech and library.resting.get(work.platform, {}).get("until", "") > now():
+        wish = self._wish_for(work, folder)
+        speech = bool(folder) and needed(library.items[folder or ""], wish) == "speech"
+        if not speech and self._asleep(work.platform):
             row.update(status="remaining", reason="resting")
             return
         if self.stopped or self.worked >= self.limit or time.monotonic() >= self.deadline:
@@ -414,9 +478,9 @@ class Run:
         try:
             if speech and folder:
                 facts = library.items[folder]
-                library.write(folder, {**facts, "tries": facts.get("tries", 0) + 1})
+                library.write(folder, {**facts, "tries": facts.get("tries", 0) + 1, "run": library.run})
                 before = _count(facts)
-                remarks = speak(library, folder, self.wish, self.deadline)
+                remarks = speak(library, folder, wish, self.deadline)
                 _finish(library, folder, before)
                 self._done(folder, remarks, row)
             else:
@@ -438,16 +502,18 @@ class Run:
         self.asked.add(platform)
         target = retry(lambda: follow(work, session))
         folder = library.find(target.key)
-        if folder and needed(library.items[folder], self.wish) is None:
+        wish = self._wish_for(target, folder)
+        if folder and needed(library.items[folder], wish) is None:
             self._went_well(platform)
             self._existing(folder, work.key, row)
             return
         post = retry(lambda: reader.read(target, session))
         self._went_well(platform)
         folder, keys = self._place(platform, post, folder, [target.key, f"{platform}:{post.id}", work.key])
-        folder, remarks = store(library, session, platform, post, keys, folder, self.wish, self.deadline)
+        folder, remarks = store(library, session, platform, post, keys, folder, wish, self.deadline)
         for key in keys:
             library.unavailable.pop(key, None)
+            library.stumbled.pop(key, None)
         self._done(folder, remarks, row)
 
     def _place(self, platform: str, post: Post, folder: Optional[str], names: List[str]) -> Tuple[Optional[str], List[str]]:
@@ -487,41 +553,74 @@ class Run:
         row.update(status="existing", path=folder, **({"missing": facts["missing"]} if facts["missing"] else {}))
 
     def _refused(self, work: Work, row: Dict[str, Any], exc: SaveError) -> None:
-        platform, source, entry = work.platform, recorded(work.url), {}
-        self.refusals[platform] = self.refusals.get(platform, 0) + REFUSALS[exc.code] if exc.code in REFUSALS else 0
-        if exc.code not in TRANSIENT:
-            old = self.library.unavailable.get(work.key, {})
-            entry = self.library.unavailable[work.key] = {
-                "platform": platform, "source": source, "reason": exc.code, "message": exc.message, "checked_at": now(),
-                "tries": 1 + (old.get("tries", 0) if old.get("source") == source else 0)}
-        if self.refusals[platform] >= PATIENCE:
-            self._rest(platform, changed=exc.code == "unexpected_response")
-        row.update(status="unavailable" if settled(entry, source) else "remaining" if exc.code in WALLS else "failed",
+        platform, entry = work.platform, {}
+        if exc.code not in REFUSALS:  # it answered in good order, there is just nothing to have
+            self.refusals[platform] = 0
+        elif exc.code != "not_available" or work.key not in self.library.unavailable:  # an old dead link says nothing about today
+            self.refusals[platform] = self.refusals.get(platform, 0) + REFUSALS[exc.code]
+        if exc.code in WALLS:
+            self.walls.append((work, row, exc))
+        elif exc.code not in TRANSIENT:
+            entry = self._remember(work, exc)
+        if exc.code in WALLS | TRANSIENT:
+            self.library.stumbled[work.key] = 1
+        else:
+            self.library.stumbled.pop(work.key, None)
+        if self.refusals.get(platform, 0) >= PATIENCE:
+            self._rest(platform, exc.code)
+        row.update(status="unavailable" if settled(entry, recorded(work.url)) else "remaining" if exc.code in WALLS else "failed",
                    reason=exc.code, message=exc.message,
                    **{key: value for key, value in exc.details.items() if key in {"migrated_to", "http_status"} and value})
 
-    def _rest(self, platform: str, changed: bool = False) -> None:
-        """changed: its pages no longer look as expected. Then waiting is no remedy."""
+    def _remember(self, work: Work, exc: SaveError) -> Dict[str, Any]:
+        """Count an attempt for the address that was used."""
+        source, old = recorded(work.url), self.library.unavailable.get(work.key, {}).get("tried")
+        tried = dict(old) if isinstance(old, dict) else {}
+        tried[source] = tried.pop(source, 0) + 1
+        entry = self.library.unavailable[work.key] = {
+            "platform": work.platform, "source": source, "reason": exc.code, "message": exc.message, "checked_at": now(),
+            "tried": dict(list(tried.items())[-5:]), "run": self.library.run}
+        return entry
+
+    def _asleep(self, platform: str) -> bool:
+        """A platform whose pages had changed is asked again as soon as this program is a newer one."""
+        rest = self.library.resting.get(platform, {})
+        return rest.get("until", "") > now() and rest.get("changed", __version__) == __version__
+
+    def _rest(self, platform: str, reason: str) -> None:
         rounds = self.library.resting.get(platform, {}).get("rounds", 0)
-        self.library.resting[platform] = {"until": now(REST), "rounds": rounds, **({"changed": True} if changed else {})}
+        self.library.resting[platform] = {"until": now(REST), "rounds": rounds, "reason": reason,
+                                          **({"changed": __version__} if reason == "unexpected_response" else {})}
         self.refusals[platform] = 0
 
     def unsettled(self) -> Dict[str, int]:
-        """How many links of each platform a later run could still save. A wall that others passed is about its own link."""
+        """How many links of each platform a later run could still save. "failed" at a wall that others passed is not one."""
         found: Dict[str, int] = {}
         for row in self.rows:
-            platform, reason = row.get("platform", ""), row.get("reason")
-            if row.get("status") in {"failed", "remaining"} and (
-                    reason in TRANSIENT | {"resting"} or (reason in WALLS and (platform in self.library.resting or platform not in self.good))):
-                found[platform] = found.get(platform, 0) + 1
+            if (row.get("status"), row.get("reason")) in {("remaining", reason) for reason in WALLS | {"resting"}} | {("failed", reason) for reason in TRANSIENT}:
+                found[row["platform"]] = found.get(row["platform"], 0) + 1
         return found
 
+    def fillable(self) -> int:
+        """How many works of this run have gaps that the next run would fill by itself."""
+        wish = self.wish._replace(again=False)
+        return sum(row.get("status") == "incomplete" and needed(self.library.items[row["path"]], wish) is not None for row in self.rows)
+
     def _close(self) -> None:
-        """A platform that gave nothing this time rests. After a few such rounds it rests for long, so nobody waits for ever."""
-        for platform in self.asked:
-            if platform not in self.good and platform in self.unsettled():
-                rest = self.library.resting.get(platform, {})
+        """A wall in a run that also went well counts as an attempt of that one link.
+
+        A platform that gave nothing this time rests. After a few such rounds it rests for long, so nobody waits for ever.
+        """
+        for work, row, exc in self.walls:
+            if work.platform in self.good:
+                gone = settled(self._remember(work, exc), recorded(work.url))
+                passed = not self.refusals.get(work.platform) and work.platform not in self.library.resting
+                row["status"] = "unavailable" if gone else "failed" if passed else "remaining"
+        unsettled = self.unsettled()
+        for platform in self.asked & set(unsettled):
+            rest = self.library.resting.get(platform, {})
+            if platform not in self.good:
                 rounds = rest.get("rounds", 0) % ROUNDS + 1
                 self.library.resting[platform] = {**rest, "until": now(LONG_REST if rounds == ROUNDS else REST), "rounds": rounds}
-            elif self.refusals.get(platform) and any(row.get("platform") == platform and row.get("reason") in WALLS for row in self.rows):
-                self._rest(platform)  # the last answer was a wall, and nothing worked since
+            elif self.refusals.get(platform) and any(row["platform"] == platform and row["status"] == "remaining" for _, row, _ in self.walls):
+                self._rest(platform, "rate_limited")  # the last answer was a wall, and nothing worked since

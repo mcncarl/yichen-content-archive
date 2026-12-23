@@ -109,7 +109,9 @@ class KuaishouTests(ReaderCase):
         self.refuses(self.link, {"/photo/simple/info": data({"result": 205, "error_msg": "作品不存在，可能已经被删除。"})}, "not_found")
         self.refuses(self.link, {"/photo/simple/info": data({"result": 1, "photo": {"caption": "只剩文字"}})}, "not_available")
         self.assertIn("审核", self.refuses(self.link, {"/photo/simple/info": data({"result": 226, "error_msg": "作品在审核中，请稍后观看。"})}, "not_available").message)
-        self.refuses(self.link, {"/photo/simple/info": page("", status=503)}, "http_error")
+        self.refuses(self.link, {"/photo/simple/info": page("", status=503)}, "server_error")
+        other = {"caption": "别的作品", "share_info": "userId=3x&photoId=3xother0000000", "mainMvUrls": [{"url": "https://k0u.a.kwimgs.com/v.mp4"}]}
+        self.refuses(self.link, {"/photo/simple/info": data({"result": 1, "photo": other})}, "target_mismatch")
 
 
 class WeiboTests(ReaderCase):
@@ -242,6 +244,7 @@ class MetaTests(ReaderCase):
     def test_only_the_requested_post_counts(self):
         other = {"code": "OTHER1", "caption": {"text": "another post"}}
         self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"instagram.com": self.block(other)}, "not_available")
+        self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"instagram.com": self.block({"code": "BQ0eAlwhDrw", "caption": {"text": "只有文字"}})}, "unexpected_response")
         bare = {"code": "BQ0eAlwhDrw", "user": {"username": "someone"}, "like_count": 1}
         self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"instagram.com": self.block(bare)}, "not_available")
         self.refuses("https://www.instagram.com/p/BQ0eAlwhDrw/", {"/p/": moved("https://www.instagram.com/accounts/login/?next=x"), "/accounts/": page("")}, "login_required")

@@ -121,6 +121,10 @@ class SpeechTests(SpeechCase):
         self.install(code=1, error={"category": "whisper_empty_transcript"})
         self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["items"][0]["missing"], ["transcript:no_speech"])
         self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "existing": 1})
+        self.save(DOUYIN, "--transcribe", "whisper", "--retry")
+        self.assertEqual(len(self.calls()), 1)
+        self.save(DOUYIN, "--transcribe", "stepfun", "--retry")  # another engine may hear more
+        self.assertEqual(len(self.calls()), 2)
 
     def test_the_users_own_text_is_left_alone_and_the_words_stand_beside_it(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
@@ -159,6 +163,25 @@ class SpeechTests(SpeechCase):
         row = self.save(X, "--transcribe", "whisper", "--retry")["items"][0]
         self.assertEqual((row["status"], self.item(row)[0].count("说了一句话"), self.item(row)[0].count("## 文字稿")), ("saved", 2, 1))
 
+    def test_a_worse_second_attempt_never_replaces_more_words(self):
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2, 3)]}
+        online(self, {"fxtwitter": x_answer(x_status(media=media)), "video.twimg.com": clip()})
+        self.install()
+        real, left = companions.transcribe, []
+
+        def breaks_off(*argv):
+            if not left:
+                raise SaveError("transcription_failed", "x", started=True)
+            left.pop()
+            return real(*argv)
+        with patch.object(companions, "transcribe", side_effect=breaks_off):
+            left += [1, 1]
+            row = self.save(X, "--transcribe", "whisper")["items"][0]
+            left += [1]
+            self.save(X, "--transcribe", "whisper", "--retry")
+        text, facts = self.item(row)
+        self.assertEqual((text.count("说了一句话"), facts["missing"]), (2, ["transcript:partial"]))
+
     def test_a_video_too_large_for_its_words_waits_for_a_higher_limit(self):
         self.install()
         wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA, "douyinvod.com": lambda: clip(Content_Length=str(700 * 1024 ** 2))})
@@ -167,6 +190,49 @@ class SpeechTests(SpeechCase):
         self.assertEqual(self.save(*words)["counts"], {"links": 1, "existing": 1})
         wire.answers["douyinvod.com"] = [clip]
         self.assertEqual(self.save(*words, "--max-video", "900")["counts"], {"links": 1, "saved": 1})
+
+    def test_a_missing_picture_never_pays_for_the_words_again(self):
+        self.install()
+        media = {"photos": [{"url": "https://pbs.twimg.com/a.jpg"}], "videos": [{"url": "https://video.twimg.com/a.mp4", "formats": []}]}
+        online(self, {"fxtwitter": x_answer(x_status(media=media)), "video.twimg.com": clip(), "pbs.twimg.com": ConnectionResetError()})
+        for engine in ("stepfun", "whisper"):
+            for _ in range(5):
+                self.save(X, "--transcribe", engine)
+        self.assertEqual(len(self.calls()), 1)
+        # Nor does a pass of --retry, when the words are already there.
+        self.save(X, "--transcribe", "stepfun", "--retry")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_complete_transcript_is_not_lost_when_videos_are_added_later(self):
+        self.install()
+        media = {"videos": [{"url": f"https://video.twimg.com/{n}.mp4", "formats": []} for n in (1, 2)]}
+        wire = online(self, {"fxtwitter": x_answer(x_status(media=media)), "/2.mp4": clip(), "video.twimg.com": clip()})
+        row = self.save(X, "--media", "images", "--transcribe", "whisper")["items"][0]
+        self.assertEqual(self.item(row)[0].count("说了一句话"), 2)
+        wire.answers["/2.mp4"] = [ConnectionResetError()]
+        self.save(X, "--transcribe", "whisper")
+        self.save(X, "--transcribe", "whisper", "--retry")
+        self.assertEqual((self.item(row)[0].count("说了一句话"), len(self.calls())), (2, 2))
+
+    def test_a_thread_that_grew_has_words_missing(self):
+        self.install()
+        media = {"videos": [{"url": "https://video.twimg.com/1.mp4", "formats": []}]}
+        first, second = x_status("1000000001", media=media), x_status("1000000002", media={**media, "photos": [{"url": "https://pbs.twimg.com/a.jpg"}]})
+        wire = online(self, {"fxtwitter": x_answer(first, wanted="1000000001"), "twimg.com": clip()})
+        link = "https://x.com/someone/status/{}".format
+        self.save(link(1000000001), "--transcribe", "whisper")
+        wire.answers["fxtwitter"] = [x_answer(first, second, wanted="1000000002")]
+        out = self.save(link(1000000002), "--transcribe", "whisper")
+        self.assertIn("transcript:partial", out["items"][0]["missing"])
+
+    def test_a_paid_engine_at_its_time_limit_counts_as_cut_off(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install()
+        with patch.object(companions, "run_tool", side_effect=SaveError("timeout", "x")) as engine:
+            for _ in range(3):
+                self.save(DOUYIN, "--transcribe", "stepfun")
+            self.save(DOUYIN, "--transcribe", "stepfun", "--minutes", "60")
+        self.assertEqual(engine.call_count, 1)
 
     def test_a_paid_run_that_was_cut_off_is_never_repeated_by_itself(self):
         online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})

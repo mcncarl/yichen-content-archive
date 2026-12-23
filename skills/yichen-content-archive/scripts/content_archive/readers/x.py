@@ -11,7 +11,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..files import SaveError, fence, plain
-from ..posts import Post, clean, counts, dig, joined, prose, rows, stamp
+from ..posts import Post, clean, counts, dig, joined, prose, rows, stamp, usable
 
 NAME = "X"
 HOSTS = ("x.com", "twitter.com")
@@ -42,10 +42,9 @@ def read(work: Any, session: Any) -> Post:
     status = dig(payload, "status")
     if page.status in {401, 404, 410} or dig(status, "type") == "tombstone":
         raise SaveError("not_found", "这条 X 帖子已删除、被保护或不公开。")
-    if page.status == 429:
-        raise SaveError("rate_limited", "读取 X 的公共接口限流了，过一会儿再试。", http_status=429)
-    if page.status != 200 or not isinstance(status, dict):
-        raise SaveError("http_error", f"读取 X 的公共接口返回了 HTTP {page.status}。", http_status=page.status)
+    if not isinstance(status, dict):
+        usable(page, "读取 X 的公共接口")
+        raise SaveError("unexpected_response", "读取 X 的公共接口这次没有给出帖子。")
     if str(status.get("id")) != work.id:
         raise SaveError("target_mismatch", "返回的是另一条帖子，没有保存。")
     return render(status, [row for row in rows(payload.get("thread")) if row.get("type") != "tombstone"])
