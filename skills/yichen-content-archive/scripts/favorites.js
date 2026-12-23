@@ -1,0 +1,145 @@
+/* 内容归档：把你自己的收藏整理成一份链接清单。
+
+   在已经登录、已经打开收藏页的浏览器里运行。它只滚动这个页面、收集作品链接，
+   不发送任何数据，不读取登录信息，也不改动你的收藏。
+
+   运行后看 window.__contentArchive：
+     status  running / done / stopped / error
+     count   已收集的条数          expected  页面上写的总数（有的页面不写）
+     text()  链接清单              stop()    提前结束        download()  保存成文件
+   选项放在 window.__contentArchiveOptions：{download: false, minutes: 20, anyPage: false} */
+(() => {
+  "use strict";
+  const options = {download: true, minutes: 20, anyPage: false, pause: 700, settle: 1500, ...window.__contentArchiveOptions};
+
+  const SITES = {
+    douyin: {
+      name: "抖音收藏", host: /(^|\.)douyin\.com$/,
+      page: "https://www.douyin.com/user/self?showTab=favorite_collection",
+      here: () => /^\/user\//.test(location.pathname) && /favorite/.test(location.search),
+      find: () => document.querySelectorAll('a[href*="/video/"],a[href*="/note/"]'),
+      read(url) {
+        const found = /\/(video|note)\/(\d{6,24})(?:\/|$)/.exec(url.pathname);
+        return found && {id: found[2], link: `https://www.douyin.com/${found[1]}/${found[2]}`};
+      },
+    },
+    xiaohongshu: {
+      name: "小红书收藏", host: /(^|\.)(xiaohongshu|rednote)\.com$/,
+      page: "https://www.xiaohongshu.com/ （点右下角“我”，再点“收藏”）",
+      here: () => /^\/user\/profile\//.test(location.pathname) && /tab=fav/.test(location.search),
+      find: () => document.querySelectorAll('a[href*="/explore/"],a[href*="/user/profile/"],a[href*="/discovery/item/"]'),
+      read(url) {
+        const found = /\/(?:explore|discovery\/item|user\/profile\/[0-9a-f]{24})\/([0-9a-f]{24})(?:\/|$)/i.exec(url.pathname);
+        if (!found) return null;
+        const kept = new URLSearchParams();
+        for (const name of ["xsec_token", "xsec_source"]) if (url.searchParams.get(name)) kept.set(name, url.searchParams.get(name));
+        return {id: found[1].toLowerCase(), link: `https://www.xiaohongshu.com/explore/${found[1].toLowerCase()}${kept.size === 0 ? "" : "?" + kept}`,
+          weak: !kept.get("xsec_token")};
+      },
+      expected: () => [...document.querySelectorAll("div,span")].filter((e) => !e.children.length && shown(e))
+        .map((e) => /^笔记\s*[・·]\s*(\d+)$/.exec(e.textContent.trim())).find(Boolean)?.[1],
+    },
+    x: {
+      name: "X 书签", host: /(^|\.)(x|twitter)\.com$/,
+      page: "https://x.com/i/bookmarks",
+      here: () => /^\/i\/bookmarks/.test(location.pathname),
+      // Only the time stamp of a post links to that post. Quoted posts and photos inside it are left out.
+      find: () => [...document.querySelectorAll("article")].map((a) => [...a.querySelectorAll("time")]
+        .map((t) => t.closest('a[href*="/status/"]')).find(Boolean)).filter(Boolean),
+      read(url) {
+        const found = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,20})/.exec(url.pathname);
+        return found && {id: found[2], link: `https://x.com/${found[1]}/status/${found[2]}`};
+      },
+    },
+  };
+
+  // Lists of other tabs stay in the page, either without size or pushed out sideways.
+  function shown(element) {
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < innerWidth;
+  }
+
+  function scroller(start) {
+    for (let e = start; e && e !== document.body; e = e.parentElement) {
+      if (e.scrollHeight > e.clientHeight + 40 && /auto|scroll|overlay/.test(getComputedStyle(e).overflowY)) return e;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  if (window.__contentArchive?.status === "running") return "已经在收集了，看 window.__contentArchive.count";
+
+  const site = Object.values(SITES).find((one) => one.host.test(location.hostname) || one.name === options.site);
+  const found = new Map();
+  const state = window.__contentArchive = {
+    status: "running", collection: site?.name, message: "", expected: null,
+    get count() { return found.size; },
+    get links() { return [...found.values()].map((one) => one.link); },
+    text() {
+      return [`# collection: ${site.name}`, `# exported: ${new Date().toISOString()}, ${found.size} links, ${state.status}`, ...state.links, ""].join("\n");
+    },
+    stop() { if (state.status === "running") state.status = "stopped"; },
+    download() {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([state.text()], {type: "text/plain"}));
+      link.download = `${site.name.replace(/\s/g, "")}-${new Date().toLocaleDateString("sv")}.txt`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    },
+  };
+
+  function fail(message) {
+    state.status = "error";
+    state.message = message;
+    console.warn("[内容归档] " + message);
+    return message;
+  }
+  if (!site) return fail("这里不是抖音、小红书或 X 的页面。");
+  if (!options.anyPage && !site.here()) return fail(`请先打开你的${site.name}页再运行：${site.page}`);
+
+  function collect() {
+    let first = null;
+    for (const anchor of site.find()) {
+      if (!shown(anchor)) continue;
+      const one = site.read(new URL(anchor.getAttribute("href"), location.href));
+      if (!one) continue;
+      first = first || anchor;
+      if (!found.has(one.id) || (found.get(one.id).weak && !one.weak)) found.set(one.id, one);
+    }
+    state.expected = Number(site.expected?.()) || state.expected;
+    return first;
+  }
+
+  const badge = document.createElement("button");
+  badge.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 14px;border:0;border-radius:8px;background:#111;color:#fff;font:14px/1.4 sans-serif;cursor:pointer";
+  badge.onclick = () => (state.status === "running" ? state.stop() : badge.remove());
+  const show = (text) => { badge.textContent = text; };
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function run() {
+    const end = Date.now() + options.minutes * 60000;
+    document.body.append(badge);
+    let list = scroller(collect());
+    list.scrollTop = 0;
+    await wait(options.settle);
+    for (let quiet = 0; state.status === "running" && quiet < 5;) {
+      const before = found.size, height = list.scrollHeight;
+      const first = collect();
+      if (first && !list.contains(first)) list = scroller(first);
+      show(`内容归档：已收集 ${found.size} 条，点这里停止`);
+      const bottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 5;
+      list.scrollTop += Math.max(200, list.clientHeight * 0.8);
+      await wait(bottom ? options.settle : options.pause);
+      collect();
+      quiet = bottom && found.size === before && list.scrollHeight === height ? quiet + 1 : 0;
+      if (Date.now() > end) state.stop();
+    }
+    if (state.status === "running") state.status = "done";
+    const all = state.expected && state.expected !== found.size ? `，页面上写的是 ${state.expected} 条` : "";
+    state.message = found.size ? `${state.status === "done" ? "已滚到底" : "提前停下"}，共 ${found.size} 条${all}` : "没有找到作品，请确认收藏页已经显示出来";
+    show(`内容归档：${state.message}`);
+    console.info("[内容归档] " + state.message);
+    if (options.download && found.size) state.download();
+  }
+  run().catch((error) => fail(`页面结构和预期不一样：${error.message}`));
+  return `开始收集${site.name}，进度看 window.__contentArchive.count`;
+})();

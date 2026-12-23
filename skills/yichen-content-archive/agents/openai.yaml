@@ -1,0 +1,4 @@
+interface:
+  display_name: "内容归档 · 收藏和链接存成本地资料库"
+  short_description: "Save favourites and links from ten platforms as a searchable local library"
+  default_prompt: "Use $yichen-content-archive to save the links I give you with their images, videos and captions, then tell me what was saved and what is missing."

@@ -1,0 +1,111 @@
+// Runs favorites.js in a real browser on imitated favourites pages. Every request is answered here, nothing goes online.
+//   npm i --no-save playwright && npx playwright install chromium-headless-shell && node --test tests/favorites.test.mjs
+// PLAYWRIGHT_HOME and CHROMIUM point to an installation and a browser that already exist.
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {readFile} from "node:fs/promises";
+import {after, before, test} from "node:test";
+
+const load = createRequire(process.env.PLAYWRIGHT_HOME ? process.env.PLAYWRIGHT_HOME + "/" : import.meta.url);
+let playwright = null;
+try { playwright = load("playwright"); } catch { /* reported by each test */ }
+const skip = playwright ? false : "playwright is not installed";
+const script = await readFile(new URL("../skills/yichen-content-archive/scripts/favorites.js", import.meta.url), "utf8");
+const FAST = {pause: 60, settle: 120};
+let browser;
+before(async () => { if (playwright) browser = await playwright.chromium.launch({executablePath: process.env.CHROMIUM || undefined}); });
+after(async () => browser?.close());
+
+// A list that grows while it is scrolled, inside its own scroll container, next to a hidden list of another tab.
+const douyin = `<body style="margin:0"><div style="display:none"><a href="/video/7000000000000009999">like</a></div>
+<div class="route-scroll-container" style="height:600px;overflow-y:auto"><ul id="list" style="margin:0"></ul></div><script>
+  const list = document.getElementById("list"), box = list.parentElement; let made = 0, busy = false;
+  const more = () => { for (let i = 0; i < 18 && made < 146; i++, made++) list.insertAdjacentHTML("beforeend",
+    '<li style="display:inline-block;width:30%;height:220px"><a style="display:block;height:200px" href="' +
+    (made % 25 === 24 ? "/note/" : "//www.douyin.com/video/") + (7000000000000000000n + BigInt(made)) + '?previous_page=web">work</a></li>'); };
+  more(); box.onscroll = () => { if (!busy && box.scrollTop + box.clientHeight > box.scrollHeight - 300) { busy = true;
+    setTimeout(() => { more(); busy = false; }, 90); } };
+</script></body>`;
+
+// Only the rows on screen exist. Another tab is pushed out sideways, and each note has a hidden link without its token.
+const xiaohongshu = `<body style="margin:0;overflow-x:hidden"><div>笔记・57</div><div style="position:relative">
+<div style="position:absolute;left:-1300px;width:1200px"><a style="display:block;height:50px" href="/explore/${"f".repeat(24)}?xsec_token=OTHER">own</a></div>
+<div id="list" style="position:relative;height:5700px"></div></div><script>
+  const list = document.getElementById("list"), id = (i) => i.toString(16).padStart(24, "0");
+  const draw = () => { const top = scrollY - 400, end = scrollY + innerHeight + 400; list.innerHTML = "";
+    for (let i = 0; i < 57; i++) if (i * 100 >= top && i * 100 <= end) list.insertAdjacentHTML("beforeend",
+      '<section style="position:absolute;top:' + i * 100 + 'px;height:90px;width:200px"><a href="/explore/' + id(i) + '" style="display:none"></a>' +
+      '<a style="display:block;height:60px" href="/user/profile/${"a".repeat(24)}/' + id(i) + '?xsec_token=T' + i + '%3D&amp;xsec_source=pc_collect&amp;share=me">note</a>' +
+      '<a style="display:block;height:20px" href="/user/profile/${"b".repeat(24)}">author</a></section>'); };
+  draw(); onscroll = draw;
+</script></body>`;
+
+// Rows come in pages and leave the document again. Photos and quoted posts point elsewhere.
+const x = `<body style="margin:0"><main id="list" style="position:relative"></main><script>
+  const list = document.getElementById("list"); let ready = 20, busy = false;
+  const draw = () => { list.style.height = ready * 150 + "px"; list.innerHTML = "";
+    for (let i = 0; i < ready; i++) if (i * 150 > scrollY - 600 && i * 150 < scrollY + innerHeight + 600) list.insertAdjacentHTML("beforeend",
+      '<article data-testid="tweet" style="position:absolute;width:500px;height:140px;transform:translateY(' + i * 150 + 'px)">' +
+      '<a href="/someone">name</a> <a href="/someone/status/' + (1000 + i) + '"><time>1h</time></a>' +
+      '<a href="/someone/status/' + (1000 + i) + '/photo/1">photo</a><div role="link"><time>2h</time> quoted</div></article>'); };
+  draw(); onscroll = () => { draw(); if (!busy && ready < 83 && scrollY + innerHeight > ready * 150 - 400) { busy = true;
+    setTimeout(() => { ready = Math.min(83, ready + 20); busy = false; draw(); }, 90); } };
+</script></body>`;
+
+async function visit(url, html, options = {}, act = null) {
+  const page = await browser.newPage({viewport: {width: 1100, height: 700}});
+  const asked = [];
+  await page.route("**/*", (route) => {
+    asked.push(route.request().url());
+    return route.fulfill({contentType: "text/html; charset=utf-8", body: html});
+  });
+  await page.goto(url);
+  await page.evaluate((value) => { window.__contentArchiveOptions = value; }, {...FAST, ...options});
+  const saved = options.download === false ? null : page.waitForEvent("download", {timeout: 20000}).catch(() => null);
+  const first = await page.evaluate(script);
+  if (act) await act(page);
+  await page.waitForFunction(() => window.__contentArchive?.status !== "running", null, {timeout: 20000});
+  const result = await page.evaluate(() => { const s = window.__contentArchive;
+    return {status: s.status, count: s.count, expected: s.expected, links: s.links, message: s.message, text: s.collection && s.text()}; });
+  const file = result.count ? await saved : null;
+  const text = file ? await readFile(await file.path(), "utf8") : null;
+  await page.close();
+  return {...result, first, file: file?.suggestedFilename(), saved: text, asked};
+}
+
+test("Douyin: the whole growing list, videos and picture posts, nothing from other tabs", {skip}, async () => {
+  const got = await visit("https://www.douyin.com/user/self?showTab=favorite_collection", douyin);
+  assert.deepEqual([got.status, got.count, new Set(got.links).size], ["done", 146, 146]);
+  assert.equal(got.links[0], "https://www.douyin.com/video/7000000000000000000");
+  assert.equal(got.links.filter((link) => link.includes("/note/")).length, 5);
+  assert.ok(!got.links.some((link) => link.endsWith("9999")));
+  assert.match(got.file, /^抖音收藏-\d{4}-\d\d-\d\d\.txt$/);
+  assert.match(got.saved, /^# collection: 抖音收藏\n# exported: .*146 links, done\nhttps:/);
+  assert.equal(got.asked.filter((url) => !url.startsWith("https://www.douyin.com/")).length, 0);
+});
+
+test("Xiaohongshu: recycled rows keep their token, the hidden link and the other tab stay out", {skip}, async () => {
+  const got = await visit(`https://www.xiaohongshu.com/user/profile/${"a".repeat(24)}?tab=fav&subTab=note`, xiaohongshu);
+  assert.deepEqual([got.status, got.count, got.expected], ["done", 57, 57]);
+  assert.equal(got.links[3], `https://www.xiaohongshu.com/explore/${"3".padStart(24, "0")}?xsec_token=T3%3D&xsec_source=pc_collect`);
+  assert.ok(!got.links.some((link) => /OTHER|share=/.test(link)));
+});
+
+test("X: one link per bookmark across pages, no photo or quoted post", {skip}, async () => {
+  const got = await visit("https://x.com/i/bookmarks", x);
+  assert.deepEqual([got.status, got.count], ["done", 83]);
+  assert.deepEqual([got.links[0], got.links[82]], ["https://x.com/someone/status/1000", "https://x.com/someone/status/1082"]);
+});
+
+test("A wrong page is refused, and a run can be ended early without losing what it has", {skip}, async () => {
+  const wrong = await visit("https://www.douyin.com/user/self?showTab=post", douyin, {download: false});
+  assert.deepEqual([wrong.status, wrong.count], ["error", 0]);
+  assert.match(wrong.message, /favorite_collection/);
+  const early = await visit("https://x.com/i/bookmarks", x, {pause: 300}, async (page) => {
+    await page.waitForFunction(() => window.__contentArchive.count > 0);
+    await page.getByRole("button", {name: /点这里停止/}).click();
+  });
+  assert.equal(early.status, "stopped");
+  assert.ok(early.count > 0 && early.count < 83);
+  assert.match(early.saved, /stopped\n/);
+});

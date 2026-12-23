@@ -1,0 +1,236 @@
+"""Three commands: save, search, status. Each prints one JSON object, progress goes to stderr."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import __version__, companions
+from .files import SaveError, replace_json
+from .library import Library, default_root, look
+from .net import recorded
+from .readers import READERS, identify, read_links
+from .save import Run, Wish, needed, now, settled
+from .tools import stop_signals
+
+MAX_FILE = 8 * 1024 * 1024
+SHOWN = 60  # rows in the printed report. The full list is in the run record
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="archive.py", description="Keep a personal, searchable copy of public posts.")
+    top.add_argument("--version", action="version", version=__version__)
+    sub = top.add_subparsers(dest="command", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--library", metavar="DIR", help=f"Archive folder. Default: $YICHEN_ARCHIVE_HOME or {default_root()}")
+
+    cmd = sub.add_parser("save", parents=[common], help="Save links that are not stored yet and fill earlier gaps")
+    cmd.add_argument("links", nargs="*", help="Links of single posts, articles or videos")
+    cmd.add_argument("--from", dest="source", metavar="FILE", help="A text file with links, - for standard input, "
+                     "or fieldtheory for the X bookmarks Field Theory keeps on this computer")
+    cmd.add_argument("--collection", metavar="NAME", help="Remember where the links came from, such as 抖音收藏")
+    cmd.add_argument("--media", choices=("all", "images", "none"), default="all", help="all (default) stores video files as well")
+    cmd.add_argument("--transcribe", choices=companions.ENGINES, help="Turn speech into text through an installed yichen-asr. "
+                     "whisper is free and local, stepfun is billed to your own key")
+    cmd.add_argument("--max-video", type=int, default=500, metavar="MB", help="Leave out larger video files (default 500)")
+    cmd.add_argument("--limit", type=int, default=30, metavar="N", help="Work on at most N links in this run (default 30)")
+    cmd.add_argument("--minutes", type=float, default=8, help="Start nothing new after this time (default 8)")
+    cmd.add_argument("--retry", action="store_true", help="Also ask again for links and files recorded as unavailable")
+    cmd.add_argument("--preview", action="store_true", help="Offline. Show what a run would do and who would be asked")
+
+    cmd = sub.add_parser("search", parents=[common], help="Find stored works. Every word must occur. Without words, list the newest")
+    cmd.add_argument("words", nargs="*")
+    cmd.add_argument("--platform", choices=tuple(READERS))
+    cmd.add_argument("--collection", metavar="NAME")
+    cmd.add_argument("--since", metavar="YYYY-MM-DD", help="Published on this day or later")
+    cmd.add_argument("--until", metavar="YYYY-MM-DD", help="Published on this day or earlier")
+    cmd.add_argument("--limit", type=int, default=20)
+
+    sub.add_parser("status", parents=[common], help="Offline. What is stored, what is missing, which companions are installed")
+    return top
+
+
+def _input(args: argparse.Namespace) -> Tuple[List[str], Optional[str]]:
+    """(links in order, name of the collection)."""
+    links, name = list(args.links), args.collection
+    for link in links:
+        if not re.match(r"https?://", link, re.I):
+            raise SaveError("invalid_url", "链接要以 http:// 或 https:// 开头。")
+    if args.source == "fieldtheory":
+        links += companions.field_theory()
+        name = name or "X 书签"
+    elif args.source:
+        path = Path(args.source).expanduser()
+        try:
+            raw = sys.stdin.buffer.read(MAX_FILE + 1) if args.source == "-" else path.open("rb").read(MAX_FILE + 1)
+            text = raw.decode("utf-8-sig")
+        except OSError:
+            raise SaveError("no_link_file", "链接文件读不到，请检查路径。") from None
+        except UnicodeDecodeError:
+            raise SaveError("no_link_file", "链接文件要是 UTF-8 文本。") from None
+        if len(raw) > MAX_FILE:
+            raise SaveError("no_link_file", "链接文件太大，请分成几份。")
+        found = read_links(text)
+        if not found:
+            raise SaveError("no_links", "文件里没有找到链接。")
+        links += found
+        header = re.search(r"^#\s*collection:\s*(\S.{0,40}?)\s*$", text, re.M)
+        name = name or (header[1] if header else None)
+    if not links:
+        raise SaveError("no_links", "给一个链接，或者用 --from 指定链接文件。")
+    return links, name
+
+
+def _library(args: argparse.Namespace, create: bool = False) -> Library:
+    return Library(Path(args.library) if args.library else default_root(), create=create)
+
+
+def _preview(args: argparse.Namespace, links: List[str], wish: Wish) -> Dict[str, Any]:
+    try:
+        library: Optional[Library] = _library(args)
+    except SaveError as exc:
+        if exc.code != "no_archive":
+            raise
+        library = None
+    tally: Counter = Counter()
+    refused, asked, seen = [], {}, set()
+    for number, link in enumerate(links, 1):
+        try:
+            work = identify(link)
+        except SaveError as exc:
+            tally["unsupported"] += 1
+            refused.append({"input": number, "source": recorded(link), "reason": exc.code, "message": exc.message})
+            continue
+        folder = library.find(work.key) if library else None
+        if work.key in seen:
+            tally["repeated"] += 1
+            continue
+        seen.add(work.key)
+        gone = bool(library) and settled(library.unavailable.get(work.key, {}), recorded(work.url)) and not wish.again
+        task = needed(library.items[folder], wish) if library and folder else "read"
+        if folder and (task is None or (task == "read" and gone)):
+            tally["existing"] += 1
+        elif task == "speech":
+            tally["speech_only"] += 1
+        elif gone:
+            tally["unavailable"] += 1
+        else:
+            tally["to_do"] += 1
+            reader = READERS[work.platform]
+            group = asked.setdefault(work.platform, {"name": reader.NAME, "links": 0, "asks": sorted(
+                {*getattr(reader, "READER", reader.HOSTS), *(reader.MEDIA if wish.media != "none" else ())})})
+            group["links"] += 1
+    out: Dict[str, Any] = {"command": "save", "mode": "offline_preview", "library": str(library.root if library else
+                           Path(args.library or default_root()).expanduser().absolute()),
+                           "counts": {"links": len(links), **tally}, "platforms": asked}
+    if wish.engine:
+        out["speech"] = "yichen-asr，本机免费" if wish.engine == "whisper" else "yichen-asr，声音会发给 StepFun，按你自己的账号计费"
+    if refused:
+        out["unsupported"] = refused[:SHOWN]
+    return out
+
+
+def save(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
+    if args.limit < 1 or args.max_video < 1 or not args.minutes > 0:
+        raise SaveError("invalid_option", "--limit、--max-video 和 --minutes 都要大于 0。")
+    links, name = _input(args)
+    wish = Wish(args.media, args.transcribe, args.max_video, args.retry, name)
+    if args.preview:
+        return 0, _preview(args, links, wish)
+    library = _library(args, create=True)
+    run = Run(library, wish, args.limit, args.minutes)
+    with library.locked(), stop_signals():
+        library.scan()  # another run may have finished in between
+        started = datetime.now()
+        try:
+            run.go(links)
+        finally:
+            counts = dict(Counter(row.get("status", "interrupted") for row in run.rows))
+            library.publish()
+            record = library.root / "runs" / f"{started:%Y%m%d-%H%M%S-%f}.json"
+            replace_json(record, {"schema": "content-archive/run/1", "version": __version__, "finished_at": now(), "media": wish.media,
+                                  "collection": name, "counts": {"links": len(links), **counts}, "items": run.rows})
+    changed = [row for row in run.rows if row["status"] not in {"existing", "repeated"} and (row["status"] != "remaining" or row.get("reason"))]
+    good = counts.get("saved", 0) + counts.get("incomplete", 0) + counts.get("existing", 0)
+    out: Dict[str, Any] = {"command": "save", "library": str(library.root), "open_first": str(library.root / "index.md"),
+                           "counts": {"links": len(links), **counts}, "items": changed[:SHOWN],
+                           "record": str(record.relative_to(library.root))}
+    if len(changed) > SHOWN:
+        out["more_items_in_record"] = len(changed) - SHOWN
+    if name:
+        out["collection"] = name
+    out["next"] = _advice(run, counts)
+    return (0 if good or counts.get("remaining") else 1), {key: value for key, value in out.items() if value}
+
+
+def _advice(run: Run, counts: Dict[str, int]) -> List[str]:
+    """What the user or the agent may do now. Nothing here happens by itself."""
+    found = []
+    if run.stopped == "disk_low":
+        found.append("磁盘快满了。换一个有空间的位置，或加 --media images 只存文字和图片。")
+    elif counts.get("remaining"):
+        found.append(f"还有 {counts['remaining']} 条没轮到，用同样的命令再跑一次就会接着存。")
+    resting = sorted({row["platform"] for row in run.rows if row.get("reason") in {"resting", "rate_limited", "blocked_or_verification"}})
+    if resting:
+        found.append(f"{'、'.join(READERS[name].NAME for name in resting)}限制了访问，隔一两个小时再跑，不要马上重试。")
+    if any(row.get("reason") == "share_link_needed" for row in run.rows):
+        found.append("有小红书链接缺少访问参数，要从小红书重新复制或重新导出收藏夹。")
+    if any(str(gap).startswith("videos:") and "video_too_large" in gap for row in run.rows for gap in row.get("missing") or []):
+        found.append("有视频超过大小上限，确定要存就加大 --max-video 再跑。")
+    if any(row.get("install") for row in run.rows):
+        found.append("转文字需要先装好 yichen-asr 或它的依赖，安装命令见 items 里的 install。")
+    if any(row.get("paid_engine_used") for row in run.rows):
+        found.append("这次用了 StepFun，费用记在你自己的账号上，这里看不到金额。")
+    return found
+
+
+def status(args: argparse.Namespace) -> Dict[str, Any]:
+    script = companions.find_asr()
+    tools = {"yichen-asr": "installed" if script else companions.ASR_INSTALL,
+             "fieldtheory": "installed" if shutil.which("ft") else companions.FT_INSTALL}
+    try:
+        library = _library(args)
+    except SaveError as exc:
+        if exc.code != "no_archive":
+            raise
+        return {"command": "status", "library": exc.details["library"], "exists": False, "companions": tools}
+    rows = library.rows()
+    size = sum(path.stat().st_size for path in (library.root / "items").rglob("*") if path.is_file())
+    return {"command": "status", "library": str(library.root), "exists": True, "works": len(rows), "megabytes": size // 1024 ** 2,
+            "free_megabytes": shutil.disk_usage(library.root).free // 1024 ** 2,
+            "platforms": dict(Counter(row["platform"] for row in rows)),
+            "collections": dict(Counter(name for row in rows for name in row["collections"])),
+            "with_video": sum(row["videos"] > 0 for row in rows), "with_transcript": sum(row["transcript"] for row in rows),
+            "incomplete": [{"path": row["path"], "missing": row["missing"]} for row in rows if row["missing"]][:SHOWN],
+            "unavailable": len(library.unavailable), "companions": tools}
+
+
+def search(args: argparse.Namespace) -> Dict[str, Any]:
+    for day in (args.since, args.until):
+        if day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            raise SaveError("invalid_option", "日期要写成 2026-01-31 这样。")
+    library = _library(args)
+    found = look(library, args.words, args.platform, args.collection, args.since, args.until, max(1, args.limit))
+    return {"command": "search", "library": str(library.root), "words": args.words, **found}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to other encodings
+    args = parser().parse_args(argv)
+    try:
+        code, out = save(args) if args.command == "save" else (0, status(args) if args.command == "status" else search(args))
+    except SaveError as exc:
+        code, out = 2, {"command": args.command, "error": exc.code, "message": exc.message, **exc.details}
+    except KeyboardInterrupt:
+        code, out = 130, {"command": args.command, "error": "interrupted", "message": "已停下。存好的都在，再跑一次会接着来。"}
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return code

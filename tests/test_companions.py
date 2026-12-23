@@ -1,0 +1,229 @@
+"""yichen-asr and Field Theory are played by small programs that really run. Nothing here goes online."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from content_archive import companions, tools
+from content_archive.files import SaveError
+
+from .test_readers import VTT
+from .wire import DOUYIN, DOUYIN_MEDIA, X, ArchiveCase, clip, douyin, online, page, picture, x_answer, x_status
+
+ASR = """import json, os, pathlib, sys
+args = dict(zip(sys.argv[1::2], sys.argv[2::2])) if not any(a.startswith("--title=") for a in sys.argv) else dict(
+    zip([a for a in sys.argv[1:] if not a.startswith("--title=")][::2], [a for a in sys.argv[1:] if not a.startswith("--title=")][1::2]))
+here = pathlib.Path(__file__).resolve().parent
+with open(here / "calls.jsonl", "a", encoding="utf-8") as log:
+    log.write(json.dumps({"args": args, "argv": sys.argv[1:], "env": sorted(os.environ), "size": os.path.getsize(args["--input"])}) + "\\n")
+plan = json.loads((here / "plan.json").read_text(encoding="utf-8")) if (here / "plan.json").exists() else {}
+if plan.get("code"):
+    print("noise {", json.dumps(plan["error"]), file=sys.stderr); sys.exit(plan["code"])
+pathlib.Path(args["--output-dir"], "whisper_transcript_full.txt").write_text(plan.get("text", "说了一句话"), encoding="utf-8")
+print(json.dumps({"status": "DONE", "asr_model": "turbo"}))
+"""
+
+
+class SpeechCase(ArchiveCase):
+    def install(self, **plan):
+        self.home = self.root / "asr"
+        (self.home / "scripts").mkdir(parents=True, exist_ok=True)
+        (self.home / "scripts/transcribe.py").write_text(ASR, encoding="utf-8")
+        (self.home / "scripts/plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        os.environ["YICHEN_ASR_HOME"] = str(self.home)
+
+    def calls(self):
+        log = self.home / "scripts/calls.jsonl"
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+class SpeechTests(SpeechCase):
+    def test_the_words_of_a_new_video_are_added(self):
+        self.install()
+        online(self, {"iesdouyin.com": douyin(desc="- 奇怪的标题"), **DOUYIN_MEDIA})
+        with patch.dict(os.environ, {"MY_SECRET_KEY": "x", "STEPFUN_API_KEY": "x"}):
+            row = self.save(DOUYIN, "--transcribe", "whisper")["items"][0]
+        text, facts = self.item(row)
+        self.assertEqual((row["status"], facts["transcript"]), ("saved", {"source": "whisper", "model": "turbo"}))
+        self.assertTrue(text.endswith("## 文字稿\n\n来源：本地 Whisper\n\n说了一句话\n"))
+        self.assertEqual((self.library / row["path"] / "transcript.txt").read_text(encoding="utf-8"), "说了一句话\n")
+        call = self.calls()[0]
+        self.assertEqual(call["args"]["--asr-engine"], "whisper")
+        self.assertIn("--title=奇怪的标题", call["argv"])  # one argument, whatever the title begins with
+        self.assertFalse({"MY_SECRET_KEY", "STEPFUN_API_KEY"} & set(call["env"]))
+
+    def test_a_stored_video_is_transcribed_without_asking_the_platform(self):
+        wire = online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN)["items"][0]
+        self.install()
+        wire.seen.clear()
+        out = self.save(DOUYIN, "--transcribe", "whisper")
+        self.assertEqual((out["counts"], wire.seen), ({"links": 1, "saved": 1}, []))
+        self.assertEqual(self.item(row)[0].count("## 文字稿"), 1)
+        self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "existing": 1})
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_words_can_be_had_without_keeping_the_video(self):
+        self.install()
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN, "--media", "images", "--transcribe", "whisper")["items"][0]
+        self.assertGreater(self.calls()[0]["size"], 1000)
+        self.assertEqual([name for name in self.files(row) if "video" in name or ".speech" in name], [])
+        self.assertIn("说了一句话", self.item(row)[0])
+
+    def test_captions_of_the_platform_come_first(self):
+        self.install()
+        state = {"noteId": "64b8f0a1000000001203e0ab", "desc": "笔记", "video": {
+            "media": {"stream": {"h264": [{"masterUrl": "https://sns-video-bd.xhscdn.com/v.mp4"}]}},
+            "mediaV2": json.dumps({"video": {"subtitles": {"source": [{"url": "https://sns-subtitle.xhscdn.com/zh.srt", "language": "zh"}]}}})}}
+        online(self, {"/discovery/item/": page("<script>window.__INITIAL_STATE__=" + json.dumps({"noteData": {"data": {"noteData": state}}}) + "</script>"),
+                      "zh.srt": page(VTT), "sns-video": clip()})
+        row = self.save("https://www.xiaohongshu.com/explore/64b8f0a1000000001203e0ab?xsec_token=T", "--transcribe", "stepfun")["items"][0]
+        self.assertIn("来源：平台字幕\n\n第一句\n第二句 & 完", self.item(row)[0])
+        self.assertEqual((self.calls(), "paid_engine_used" in row), ([], False))
+
+    def test_a_missing_companion_keeps_the_video_and_says_what_to_install(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        out = self.save(DOUYIN, "--transcribe", "whisper")
+        row = out["items"][0]
+        self.assertEqual((row["status"], row["missing"], row["install"]), ("incomplete", ["transcript:companion_missing"], companions.ASR_INSTALL))
+        self.assertIn("video.mp4", self.files(row))
+        self.assertNotIn("not_saved", self.item(row)[0])
+        self.assertIn("yichen-asr", " ".join(out["next"]))
+        self.install()  # installed later, the same command goes on
+        self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "saved": 1})
+
+    def test_a_refusal_before_the_start_costs_nothing_and_a_paid_failure_is_named(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install(code=2, error={"category": "missing_dependency", "install_commands": ["uv tool install mlx-whisper"]})
+        row = self.save(DOUYIN, "--transcribe", "stepfun")["items"][0]
+        self.assertEqual((row["missing"], row["install"], "paid_engine_used" in row), (["transcript:missing_dependency"], ["uv tool install mlx-whisper"], False))
+        self.install(code=1, error={"category": "Not A Category!"})
+        out = self.save(DOUYIN, "--transcribe", "stepfun")
+        self.assertEqual((out["items"][0]["missing"], out["items"][0]["paid_engine_used"]), (["transcript:transcription_failed"], True))
+        self.assertIn("StepFun", " ".join(out["next"]))
+        calls = len(self.calls())
+        self.save(DOUYIN, "--transcribe", "stepfun")  # a paid engine is not tried again by itself
+        self.assertEqual(len(self.calls()), calls)
+
+    def test_a_silent_video_is_not_tried_again_and_again(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install(text="  ")
+        self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["items"][0]["missing"], ["transcript:no_speech"])
+        self.assertEqual(self.save(DOUYIN, "--transcribe", "whisper")["counts"], {"links": 1, "existing": 1})
+
+    def test_the_users_own_text_is_left_alone_and_the_words_stand_beside_it(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN)["items"][0]
+        path = self.library / row["path"] / "content.md"
+        path.write_text("我自己整理的", encoding="utf-8")
+        self.install()
+        row = self.save(DOUYIN, "--transcribe", "whisper")["items"][0]
+        self.assertTrue(row["content_kept"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "我自己整理的")
+        self.assertIn("transcript.txt", self.files(row))
+
+    def test_a_picture_post_needs_no_speech(self):
+        self.install()
+        online(self, {"fxtwitter": x_answer(x_status()), "pbs.twimg.com": picture()})
+        self.assertEqual(self.save(X, "--transcribe", "whisper")["counts"], {"links": 1, "saved": 1})
+        self.assertEqual(self.calls(), [])
+
+
+class FieldTheoryTests(ArchiveCase):
+    def install(self, rows, code=0):
+        program = self.root / "bin/ft"
+        program.parent.mkdir(exist_ok=True)
+        program.write_text(f"#!{sys.executable}\nimport json, sys\nrows = json.loads({json.dumps(json.dumps(rows))})\n"
+                           "limit, offset = int(sys.argv[3]), int(sys.argv[5])\n"
+                           f"print(json.dumps(rows[offset:offset + limit]) if isinstance(rows, list) else rows)\nsys.exit({code})\n", encoding="utf-8")
+        program.chmod(0o755)
+        os.environ["PATH"] = str(program.parent)
+
+    def setUp(self):
+        super().setUp()
+        keep = patch.dict(os.environ, {"PATH": ""})
+        keep.start()
+        self.addCleanup(keep.stop)
+
+    @unittest.skipIf(os.name == "nt", "a script without extension is no program there")
+    def test_every_bookmark_of_the_local_index_is_read(self):
+        rows = [{"tweetId": str(1000 + n), "authorHandle": "some_one" if n % 2 else "bad/../handle", "text": "private"} for n in range(7)] + [{"id": "x"}, "junk"]
+        self.install(rows)
+        links = companions.field_theory(page=3)
+        self.assertEqual((len(links), links[:2]), (7, ["https://x.com/i/status/1000", "https://x.com/some_one/status/1001"]))
+        online(self, {"/thread/1000": x_answer(x_status("1000", media=None))})
+        out = self.save("--from", "fieldtheory", "--limit", "1")
+        self.assertEqual((out["counts"], out["collection"]), ({"links": 7, "saved": 1, "remaining": 6}, "X 书签"))
+
+    @unittest.skipIf(os.name == "nt", "a script without extension is no program there")
+    def test_a_program_without_bookmarks_and_a_missing_one(self):
+        self.assertEqual(self.save("--from", "fieldtheory", code=2)["install"], companions.FT_INSTALL)
+        self.install("No bookmarks. Run: ft sync")
+        self.assertEqual(self.save("--from", "fieldtheory", code=2)["error"], "bookmarks_unavailable")
+        self.assertFalse(self.library.exists())
+
+
+class ToolTests(unittest.TestCase):
+    def test_output_and_time_limit(self):
+        self.assertEqual(tools.run_tool([sys.executable, "-I", "-c", "import sys; print('字'); print('e', file=sys.stderr); sys.exit(3)"], 30,
+                                        {**os.environ, "PYTHONUTF8": "1"}), (3, "字\n", "e\n"))
+        start = time.monotonic()
+        with self.assertRaises(SaveError) as caught:
+            tools.run_tool([sys.executable, "-I", "-c", "import time; time.sleep(60)"], 0.3)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertLess(time.monotonic() - start, 10)
+        with self.assertRaises(SaveError) as caught:
+            tools.run_tool(["/no/such/program"], 5)
+        self.assertEqual(caught.exception.code, "tool_unavailable")
+
+    @unittest.skipIf(os.name == "nt", "process groups")
+    def test_a_signal_during_the_start_still_ends_the_new_program(self):
+        real, started = subprocess.Popen, []
+
+        def slow_start(*argv, **options):
+            started.append(real(*argv, **options))
+            os.kill(os.getpid(), number)  # arrives before the caller holds the process
+            time.sleep(0.01)
+            return started[-1]
+        for number, expected in ((signal.SIGINT, KeyboardInterrupt), (signal.SIGTERM, SystemExit), (signal.SIGHUP, SystemExit)):
+            before = signal.signal(number, signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL)
+            self.addCleanup(signal.signal, number, before)
+            with self.subTest(signal=number.name), patch.object(tools.subprocess, "Popen", side_effect=slow_start), self.assertRaises(expected):
+                tools.run_tool([sys.executable, "-I", "-c", "import time; time.sleep(20)"], 30)
+            self.assertIsNotNone(started[-1].returncode)
+        self.assertIsNone(tools._held)
+
+    @unittest.skipIf(os.name == "nt", "process groups")
+    def test_a_tool_ends_with_the_run_that_started_it(self):
+        child = "import os,sys,time\nopen(sys.argv[1],'w').write(str(os.getpid()))\ntime.sleep(20)\n"
+        # A runner started in the background may pass ignored signals on. Start from the defaults.
+        parent = ("import signal, sys\nsignal.signal(signal.SIGINT, signal.default_int_handler)\n"
+                  "for number in (signal.SIGTERM, signal.SIGHUP): signal.signal(number, signal.SIG_DFL)\n"
+                  f"sys.path.insert(0, {str(Path(tools.__file__).resolve().parents[1])!r})\nfrom content_archive import tools\n"
+                  f"tools.run_tool([sys.executable,'-I','-c',{child!r},sys.argv[1]], 60)\n")
+        with tempfile.TemporaryDirectory() as folder:
+            runs = []
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # Ctrl-C, a harness time limit, a closed window
+                note = Path(folder) / number.name
+                runs.append((number, note, subprocess.Popen([sys.executable, "-B", "-c", parent, str(note)], stderr=subprocess.DEVNULL, start_new_session=True)))
+            for number, note, process in runs:
+                deadline = time.monotonic() + 15
+                while not (note.exists() and note.read_text()) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                os.killpg(process.pid, number)
+            for number, note, process in runs:
+                with self.subTest(signal=number.name):
+                    self.assertNotEqual(process.wait(10), 0)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(int(note.read_text()), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+# Saved content and local notes never belong in this repository.
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+node_modules/
+.env*
+content-archive/
+work/
+output/
+HANDOFF.md
