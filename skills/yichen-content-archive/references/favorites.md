@@ -20,7 +20,7 @@
    | 小红书 | `https://www.xiaohongshu.com/`，点“我”，再点“收藏”。网址里要有 `tab=fav` |
    | X | `https://x.com/i/bookmarks` |
 
-2. 把 `SKILL_DIR/scripts/favorites.js` 的完整内容放到这个页面里运行。它马上返回，之后自己往下滚。
+2. 把 `SKILL_DIR/scripts/favorites.js` 的完整内容放到这个页面里运行。它马上返回，之后自己往下滚。有的工具只收函数，就把整段包进 `() => { … }`。
 3. 让这个标签页留在最前面，每隔 10 到 20 秒看一次 `window.__contentArchive.status` 和 `window.__contentArchive.count`。
 4. `status` 变成 `done` 就滚到底了，浏览器会下载一个文件，例如 `抖音收藏-2026-12-23.txt`。工具拦了下载时，分段读 `window.__contentArchive.text()`，自己写成文件。
 5. 告诉用户条数。`expected` 是页面上写的总数，和 `count` 对不上时把两个数字都说出来。差的多半是已经失效的作品。
