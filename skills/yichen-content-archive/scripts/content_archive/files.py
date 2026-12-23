@@ -95,9 +95,10 @@ def fence(code: str, shortest: int) -> str:
 
 
 def document(fields: Iterable[Tuple[str, Any]], title: Optional[str], body: str) -> str:
-    """One Markdown file. JSON-quoted values keep a hostile title from adding front matter keys."""
+    """One Markdown file. JSON-quoted values keep a hostile title from adding front matter keys, and since some viewers
+    show the front matter as text, tags are defused there as well."""
     lines = ["---"]
-    lines.extend(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in fields if value not in (None, "", []))
+    lines.extend(f"{key}: {plain(json.dumps(value, ensure_ascii=False))}" for key, value in fields if value not in (None, "", []))
     lines.append("---")
     if title:
         lines.extend(["", "# " + plain(re.sub(r"\s+", " ", title).strip())])
