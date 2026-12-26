@@ -53,6 +53,19 @@ def free_name(folder: Path, name: str) -> str:
     raise SaveError("write_failed", "同名文件太多，写不下去了。")
 
 
+def offloaded(path: Path) -> bool:
+    """Whether older versions of iCloud Drive have left only a placeholder of this file here."""
+    return path.with_name(f".{path.name}.icloud").exists()
+
+
+def own_file(folder: Path, name: str, suffix: str, text: str) -> Path:
+    """A new file with this text. One that says exactly the same is left from a run that was stopped, and is taken over."""
+    for path in sorted(folder.glob(f"{name}*{suffix}")):
+        if re.fullmatch(re.escape(name) + r"(?:-\d{1,3})?" + re.escape(suffix), path.name) and digest(path) == text_digest(text):
+            return path
+    return replace_text(folder / (free_name(folder, name) + suffix), text)
+
+
 def replace_text(path: Path, text: str) -> Path:
     """Write a file this program owns in one step, so a crash leaves either the old or the new version."""
     partial = path.with_name(path.name + ".tmp")

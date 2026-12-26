@@ -48,7 +48,7 @@ def read(work: Any, session: Any) -> Post:
         raise SaveError("unexpected_response", "读取 X 的公共接口这次没有给出帖子。")
     if str(status.get("id")) != work.id:
         raise SaveError("target_mismatch", "返回的是另一条帖子，没有保存。")
-    return render(status, [row for row in rows(payload.get("thread")) if row.get("type") != "tombstone"])
+    return render(status, [row for row in rows(payload.get("thread")) if row.get("type") != "tombstone"], session.memory.get("high_quality", False))
 
 
 def _boundaries(text: str) -> Dict[int, int]:
@@ -118,14 +118,14 @@ def _inline(block: Dict[str, Any], entities: Dict[str, Any], problems: List[str]
     return "".join(out) + plain(text[cursor:])
 
 
-def _media(article: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], List[str]]]:
+def _media(article: Dict[str, Any], high_quality: bool = False) -> Dict[str, Tuple[Optional[str], List[str]]]:
     """(picture, versions of the video) by every identifier a block may use. A video comes with a still picture of itself."""
     found: Dict[str, Tuple[Optional[str], List[str]]] = {}
     for entity in rows(article.get("media_entities")):
         info = entity.get("media_info") if isinstance(entity.get("media_info"), dict) else {}
         still = _text(info.get("original_img_url")) or _text(info.get("media_url_https")) or _text(dig(info, "preview_image", "original_img_url"))
         clip = _versions([(row.get("bit_rate"), row["url"]) for row in rows(info.get("variants"))
-                          if row.get("content_type") == "video/mp4" and _text(row.get("url"))])
+                          if row.get("content_type") == "video/mp4" and _text(row.get("url"))], high_quality)
         if not still and not clip:
             continue
         for key in ("media_id", "media_key", "id"):
@@ -144,7 +144,7 @@ def _clip(url: str) -> str:
     return found[1] if found else url
 
 
-def _versions(found: List[Tuple[Any, str]]) -> List[str]:
+def _versions(found: List[Tuple[Any, str]], high_quality: bool = False) -> List[str]:
     """The MP4 versions of one video, best first. Above 720p X spends 80 MB a minute, and in 4K 190, so those are left out
     as long as there is something else."""
     def height(url: str) -> int:
@@ -152,7 +152,7 @@ def _versions(found: List[Tuple[Any, str]]) -> List[str]:
         return min(int(size[1]), int(size[2])) if size else 0
 
     ordered = [url for _, url in sorted(found, key=lambda one: one[0] if type(one[0]) is int else 0, reverse=True)]
-    return [url for url in ordered if height(url) <= 720] or ordered[-1:]
+    return ordered if high_quality else [url for url in ordered if height(url) <= 720] or ordered[-1:]
 
 
 _FENCE = re.compile(r"((?: {0,3}>)*) {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$")
@@ -240,7 +240,7 @@ def _atomic(block: Dict[str, Any], entities: Dict[str, Any], media: Dict[str, Tu
     return "\n\n".join(parts)
 
 
-def article_markdown(article: Dict[str, Any], videos: List[List[str]]) -> Tuple[str, List[str]]:
+def article_markdown(article: Dict[str, Any], videos: List[List[str]], high_quality: bool = False) -> Tuple[str, List[str]]:
     """Body Markdown plus the reasons, if any, why it is not the complete Article. Its videos are added to the list."""
     problems: List[str] = []
     content = article.get("content")
@@ -250,7 +250,7 @@ def article_markdown(article: Dict[str, Any], videos: List[List[str]]) -> Tuple[
     raw = content.get("entityMap")
     pairs = raw.items() if isinstance(raw, dict) else [(e.get("key"), e.get("value")) for e in raw or [] if isinstance(e, dict)]
     entities = {str(key): value for key, value in pairs if isinstance(value, dict)}
-    media, lines, number = _media(article), [], 0
+    media, lines, number = _media(article, high_quality), [], 0
     for block in blocks:
         if not isinstance(block, dict):
             problems.append("block_invalid")
@@ -281,12 +281,12 @@ def _photos(status: Dict[str, Any]) -> List[str]:
     return [url for url in (_text(row.get("url")) for row in rows(dig(status, "media", "photos"))) if url]
 
 
-def _videos(status: Dict[str, Any]) -> Tuple[List[List[str]], List[str]]:
+def _videos(status: Dict[str, Any], high_quality: bool = False) -> Tuple[List[List[str]], List[str]]:
     """The public MP4 versions of each attached video, and the covers. Playlists are ignored."""
     chosen, covers = [], []
     for video in rows(dig(status, "media", "videos")):
         versions = _versions([(row.get("bitrate"), row["url"]) for row in rows(video.get("formats"))
-                              if row.get("container") == "mp4" and _text(row.get("url"))] or [(0, url) for url in [_text(video.get("url"))] if url])
+                              if row.get("container") == "mp4" and _text(row.get("url"))] or [(0, url) for url in [_text(video.get("url"))] if url], high_quality)
         if versions:
             chosen.append(versions)
             covers.extend([video["thumbnail_url"]] if _text(video.get("thumbnail_url")) else [])
@@ -311,12 +311,12 @@ def _handle(status: Dict[str, Any]) -> Optional[str]:
     return handle if handle and re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle) else None
 
 
-def _single(status: Dict[str, Any], problems: List[str], videos: List[List[str]]) -> str:
+def _single(status: Dict[str, Any], problems: List[str], videos: List[List[str]], high_quality: bool = False) -> str:
     """Text, photos, poll and quoted post of one post. An Article replaces the text and adds its videos to the list."""
     article = status.get("article") if isinstance(status.get("article"), dict) else None
     if article:
         cover = _text(dig(article, "cover_media", "media_info", "original_img_url"))
-        body, found = article_markdown(article, videos)
+        body, found = article_markdown(article, videos, high_quality)
         problems.extend(found)
         parts = [f"![封面]({cover})" if cover else "", body]
     else:
@@ -334,7 +334,7 @@ def _single(status: Dict[str, Any], problems: List[str], videos: List[List[str]]
     return "\n\n".join(part for part in parts if part)
 
 
-def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
+def render(status: Dict[str, Any], thread: List[Dict[str, Any]], high_quality: bool = False) -> Post:
     """The requested post. Further posts of the author's own thread stay with it, in order."""
     number, handle, problems = str(status["id"]), _handle(status), []
     chain = [row for row in thread if _handle(row) == handle and _ID.fullmatch(str(row.get("id")))]
@@ -342,9 +342,9 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
         chain = [status]
     videos, covers, parts = [], [], []
     for row in chain:
-        parts.append((f"https://x.com/{handle or 'i'}/status/{row['id']}", _single(row, problems, videos)))
+        parts.append((f"https://x.com/{handle or 'i'}/status/{row['id']}", _single(row, problems, videos, high_quality)))
         for one in (row, row.get("quote")):  # videos of a quoted post belong to the picture
-            clips, stills = _videos(one) if isinstance(one, dict) else ([], [])
+            clips, stills = _videos(one, high_quality) if isinstance(one, dict) else ([], [])
             there = {_clip(versions[0]) for versions in videos}  # often the very same video
             videos.extend(versions for versions in clips if _clip(versions[0]) not in there)
             covers.extend(stills)
@@ -360,4 +360,4 @@ def render(status: Dict[str, Any], thread: List[Dict[str, Any]]) -> Post:
         notes=["article:" + problem for problem in sorted(set(problems))],
         posts=[str(row["id"]) for row in chain] if len(chain) > 1 else [],
         metrics=counts(views=status.get("views"), likes=status.get("likes"), comments=status.get("replies"),
-                       shares=status.get("reposts"), bookmarks=status.get("bookmarks")))
+                       shares=status.get("reposts"), quotes=status.get("quotes"), bookmarks=status.get("bookmarks")))

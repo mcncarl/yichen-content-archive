@@ -5,8 +5,8 @@ import re
 import urllib.parse
 
 from ..files import SaveError
-from ..net import MOBILE, TRANSIENT
-from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, prose, rows, search, spoken, stamp, usable
+from ..net import MOBILE, TRANSIENT, allowed, recorded
+from ..posts import Post, addresses, assigned, clean, counts, dig, prose, rows, search, spoken, stamp, usable
 
 NAME = "小红书"
 HOSTS = ("xiaohongshu.com", "rednote.com", "xhslink.com", "xhslink.cn")
@@ -46,22 +46,52 @@ def read(work, session):
     return _post(work, note, session)
 
 
+def _versions(stream):
+    return addresses([url for codec in ("h264", "h265", "av1") for one in rows(dig(stream, codec))
+                      for url in addresses(one.get("masterUrl"), one.get("backupUrls")) if allowed(url, MEDIA)])
+
+
 def _post(work, note, session):
-    stream = dig(note, "video", "media", "stream") or {}
-    clips = [url for codec in ("h264", "h265", "av1") for one in rows(stream.get(codec)) for url in addresses(one.get("masterUrl"), one.get("backupUrls"))]
-    images = [first_url(row.get("urlDefault"), row.get("url"), [one.get("url") for one in rows(row.get("infoList"))])
-              for row in rows(note.get("imageList"))]
-    images = [url for url in images if url]
+    clips = _versions(dig(note, "video", "media", "stream"))
+    pictures = rows(note.get("imageList"))
+    images, videos, motion, mirrors, notes = [], clips[:1], [], {}, []
+    if clips:
+        mirrors[clips[0]] = clips[1:]
+    for index, row in enumerate(pictures, 1):
+        options = addresses(row.get("urlDefault"), row.get("url"), [one.get("url") for one in rows(row.get("infoList"))])
+        stills = [url for url in options if allowed(url, MEDIA)]
+        if stills:
+            images.append(stills[0])
+            if not clips:
+                mirrors[stills[0]] = stills[1:]
+        elif not clips:
+            notes.append("images:partial")
+        # Live Photo streams belong to individual pictures, never to the note's soundtrack or video cover.
+        if not clips and row.get("livePhoto") is True:
+            versions = _versions(row.get("stream"))
+            if not versions:
+                notes.append("video:unavailable")
+                continue
+            videos.append(versions[0])
+            mirrors[versions[0]] = versions[1:]
+            motion.append(index)
     title, body = clean(note.get("title")), prose(note.get("desc")) or ""
     if not (title or body or images or clips) or (note.get("type") == "video" and not clips):
         raise SaveError("unexpected_response", "小红书给出的笔记缺了内容，没有保存。")
     seconds = dig(note, "video", "capa", "duration")
     interact = note.get("interactInfo") or {}
     user = note.get("user") or {}
+    def localize(stored):
+        # Keep the original caption intact and indicate which still each extra MP4 animates.
+        labels = "、".join("第 %d 张" % i for i in motion)
+        refs = [f"![]({stored.get(url) or recorded(url)})" for url in images]
+        return "\n\n".join([_topics(body), *refs, "实况视频对应原图中的" + labels + "。"]).strip()
+
     return Post(
-        id=work.id, url=work.url, kind="video" if clips else "images", title=title, body=_topics(body), mirrors={clips[0]: clips[1:]} if clips else {},
+        id=work.id, url=work.url, kind="video" if clips else "images", title=title, body=_topics(body), mirrors=mirrors,
+        localize=localize if motion else None, notes=list(dict.fromkeys(notes)),
         author=clean(user.get("nickname") or user.get("nickName")), published_at=stamp(note.get("time")),
-        images=[] if clips else images, videos=clips[:1], cover=images[0] if clips and images else None,
+        images=[] if clips else images, videos=videos, cover=images[0] if clips and images else None,
         duration=seconds if isinstance(seconds, int) and seconds > 0 else None, captions=_captions(note, session),
         metrics=counts(likes=interact.get("likedCount"), comments=interact.get("commentCount"),
                        bookmarks=interact.get("collectedCount"), shares=interact.get("shareCount")),

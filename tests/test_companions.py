@@ -26,8 +26,17 @@ with open(here / "calls.jsonl", "a", encoding="utf-8") as log:
 plan = json.loads((here / "plan.json").read_text(encoding="utf-8")) if (here / "plan.json").exists() else {}
 if plan.get("code"):
     print("noise {", json.dumps(plan["error"]), file=sys.stderr); sys.exit(plan["code"])
-pathlib.Path(args["--output-dir"], "whisper_transcript_full.txt").write_text(plan.get("text", "说了一句话"), encoding="utf-8")
-print("正在转写", json.dumps({"status": "DONE", "asr_model": "turbo"}))
+if args.get("--provider") == "doubao":
+    target = pathlib.Path(args["--output-dir"])
+    (target / "source_for_asr.mp4").write_bytes(b"temporary")
+    (target / "source_for_asr.mp4.asr_pending.json").write_text("{}", encoding="utf-8")
+    if not plan.get("no_file"):
+        (target / "source_for_asr.mp4.txt").write_text("【完整文字】\\n豆包文字稿\\n【分段时间戳】\\n重复段落", encoding="utf-8")
+    print(json.dumps({"provider": plan.get("provider", "doubao"), "mode": args["--mode"], "backend": "Volcengine"}))
+else:
+    engine = args["--asr-engine"]
+    pathlib.Path(args["--output-dir"], engine + "_transcript_full.txt").write_text(plan.get("text", "说了一句话"), encoding="utf-8")
+    print("正在转写", json.dumps({"status": "DONE", "asr_engine": engine, "asr_model": "turbo", "asr_partial_chunks": plan.get("partial", [])}))
 """
 
 
@@ -45,6 +54,79 @@ class SpeechCase(ArchiveCase):
 
 
 class SpeechTests(SpeechCase):
+    def test_local_suspect_tail_is_marked_instead_of_silently_certified(self):
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        self.install(text="今天到这里，谢谢大家\n优优独播剧场——YoYo Television Series Exclusive")
+        item = self.save(DOUYIN, "--transcribe", "whisper")["items"][0]
+        text, facts = self.item(item)
+        self.assertIn("疑似片尾字幕，待复核", text)
+        self.assertIn("transcript:partial", item["missing"])
+        self.assertEqual(facts["transcript"]["partial"], "suspect_credits")
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_doubao_is_explicit_does_not_duplicate_audio_and_is_not_rebilled(self):
+        self.install()
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        options = (DOUYIN, "--transcribe", "doubao", "--media", "none")
+        preview = self.save(*options, "--preview")
+        self.assertIn("豆包", preview["speech"])
+        self.assertFalse(self.calls())
+        with patch.dict(os.environ, {"VOLC_ASR_TRIAL_TOKEN": "test", "STEPFUN_API_KEY": "test", "VOLC_ASR_UNRELATED": "test"}):
+            out = self.save(*options)
+        row = out["items"][0]
+        text, facts = self.item(row)
+        self.assertTrue(row["paid_engine_used"])
+        self.assertEqual((facts["transcript"]["source"], facts["transcript"]["model"]), ("doubao", "Volcengine"))
+        self.assertTrue(text.endswith("来源：豆包（火山引擎）\n\n豆包文字稿\n"))
+        self.assertNotIn("重复段落", text)
+        self.assertIn("豆包", " ".join(out["next"]))
+        place = self.library / row["path"]
+        self.assertFalse(list(place.rglob("*.mp4")))
+        self.assertTrue(list(place.rglob("*.asr_pending.json")))
+        call = self.calls()[0]
+        self.assertEqual((call["args"]["--provider"], call["args"]["--mode"]), ("doubao", "text"))
+        self.assertNotIn("--asr-engine", call["argv"])
+        self.assertIn("VOLC_ASR_TRIAL_TOKEN", call["env"])
+        self.assertFalse({"STEPFUN_API_KEY", "VOLC_ASR_UNRELATED"} & set(call["env"]))
+        self.save(*options)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_doubao_wrong_receipt_is_never_treated_as_success(self):
+        self.install(provider="step")
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN, "--transcribe", "doubao")["items"][0]
+        self.assertEqual(row["missing"], ["transcript:provider_mismatch"])
+        again = self.save(DOUYIN, "--transcribe", "doubao")
+        self.assertTrue(again["items"][0]["check_billing"])
+        self.assertNotIn("--retry", " ".join(again["next"]))
+        self.assertIn("账单", " ".join(again["next"]))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_doubao_missing_file_is_not_silence(self):
+        self.install(no_file=True)
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN, "--transcribe", "doubao")["items"][0]
+        self.assertEqual(row["missing"], ["transcript:transcription_failed"])
+
+    def test_cloud_failure_after_start_blocks_automatic_setup_retry(self):
+        self.install(code=1, error={"category": "missing_dependency"})
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        first = self.save(DOUYIN, "--transcribe", "doubao")
+        self.assertTrue(first["items"][0]["check_billing"])
+        again = self.save(DOUYIN, "--transcribe", "doubao")
+        self.assertEqual(again["counts"], {"links": 1, "existing": 1})
+        self.assertTrue(again["items"][0]["check_billing"])
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_stepfun_partial_receipt_is_preserved_and_not_repeated(self):
+        self.install(partial=[2])
+        online(self, {"iesdouyin.com": douyin(), **DOUYIN_MEDIA})
+        row = self.save(DOUYIN, "--transcribe", "stepfun")["items"][0]
+        self.assertEqual((row["status"], row["missing"]), ("incomplete", ["transcript:partial"]))
+        self.assertEqual(self.item(row)[1]["transcript"]["partial"], "incomplete_chunks")
+        self.save(DOUYIN, "--transcribe", "stepfun")
+        self.assertEqual(len(self.calls()), 1)
+
     def test_the_words_of_a_new_video_are_added(self):
         self.install()
         online(self, {"iesdouyin.com": douyin(desc="- 奇怪的标题"), **DOUYIN_MEDIA})

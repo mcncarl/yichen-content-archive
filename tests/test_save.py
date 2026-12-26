@@ -65,7 +65,10 @@ class FirstRunTests(ArchiveCase):
         self.assertEqual((len(wire.seen), row["status"], self.files(row)), (1, "saved", ["content.md", "metadata.json"]))
         self.assertIn("（视频没有存在本地，见来源链接。）", text)
         self.assertEqual(facts["videos"][0]["missing"], "not_requested")
-        # Asking for more later fetches exactly that.
+        # Asking for images later includes the deferred cover, never the movie.
+        self.assertEqual(self.save(DOUYIN, "--media", "images")["counts"], {"links": 1, "saved": 1})
+        self.assertTrue(self.item(row)[1]["cover"])
+        self.assertNotIn("video.mp4", self.files(row))
         self.assertEqual(self.save(DOUYIN, "--media", "images")["counts"], {"links": 1, "existing": 1})
         self.assertEqual(self.save(DOUYIN)["counts"], {"links": 1, "saved": 1})
         self.assertIn("(video.mp4)", self.item(row)[0])
@@ -435,6 +438,8 @@ class RefusalTests(ArchiveCase):
         self.assertEqual(self.save(link + "OLD", link + "NEW")["counts"], {"links": 2, "failed": 1, "saved": 1})
         self.assertEqual(self.save(link + "NEW", link + "OLD")["counts"], {"links": 2, "existing": 1, "repeated": 1})
         self.assertEqual(len(wire.seen), 2)
+        for path in self.library.rglob("*.json"):
+            self.assertNotIn("xsec_token", path.read_text(encoding="utf-8"))
 
     def test_a_link_that_keeps_failing_is_dropped_after_three_runs(self):
         wire = online(self, {"iesdouyin.com": page("<html>changed</html>")})
@@ -712,3 +717,27 @@ class InterruptionTests(ArchiveCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ExtensionTests(unittest.TestCase):
+    def test_permanent_previews_retry_on_request_only(self):
+        card = {"images": [], "videos": [], "text_gap": "text:preview_only", "limits": ["video:unavailable"]}
+        self.assertIsNone(save.needed(card, save.Wish()))
+        self.assertEqual(save.needed(card, save.Wish(again=True)), "read")
+        self.assertEqual(save.needed(dict(card, cover_deferred=True), save.Wish(media="images")), "read")
+        for reason in ("images:partial", "video:unavailable", "audio:unknown"):
+            item = dict(card, text_gap=None, limits=[reason])
+            self.assertIsNone(save.needed(item, save.Wish()))
+            self.assertEqual(save.needed(item, save.Wish(again=True)), "read")
+            self.assertIsNone(save.needed(item, save.Wish(media="none", again=True)))
+
+    def test_best_quality_is_optional_on_x(self):
+        from content_archive.readers import x
+        hd = "https://video.twimg.com/vid/1920x1080/main.mp4"
+        small = "https://video.twimg.com/vid/1280x720/small.mp4"
+        versions = [(5000, hd), (1000, small)]
+        self.assertEqual(x._versions(versions), [small])
+        self.assertEqual(x._versions(versions, high_quality=True), [hd, small])
+
+    def test_untrusted_counters(self):
+        from content_archive.posts import counts
+        self.assertEqual(counts(ok=0, missing=None, overflow=float("inf"), huge="9" * 5000), {"ok": 0})

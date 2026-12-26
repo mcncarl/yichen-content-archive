@@ -33,6 +33,12 @@ class IdentifyTests(unittest.TestCase):
                                          "https://www.kuaishou.com/f/abc?photoId=3x9n9td8cgjbr2e"),
             "tiktok:7711421287968673037": ("https://www.tiktok.com/@crumbl/video/7711421287968673037?lang=en", "https://www.tiktok.com/@a.b_c/photo/7711421287968673037"),
             "instagram:BQ0eAlwhDrw": ("https://www.instagram.com/p/BQ0eAlwhDrw/?igsh=me", "https://www.instagram.com/someone/reel/BQ0eAlwhDrw/", "https://instagram.com/reels/BQ0eAlwhDrw"),
+            "youtube:jNQXAC9IVRw": ("https://youtu.be/jNQXAC9IVRw", "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=me"),
+            "facebook:10101795326967161": ("https://www.facebook.com/zuck/videos/10101795326967161/",),
+            "linkedin:7445242398831607808": ("https://www.linkedin.com/feed/update/urn:li:activity:7445242398831607808",),
+            "reddit:1o4qgv3": ("https://www.reddit.com/r/space/comments/1o4qgv3", "https://redd.it/1o4qgv3"),
+            "zhihu:daily-9794922": ("https://daily.zhihu.com/story/9794922",),
+            "wechat_channels:AcM8ilrkt2": ("https://weixin.qq.com/sph/AcM8ilrkt2", "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AcM8ilrkt2"),
             "threads:DhBo9uzkuuy": ("https://www.threads.com/@zuck/post/DhBo9uzkuuy?xmt=me", "https://www.threads.net/t/DhBo9uzkuuy"),
         }
         for key, links in cases.items():
@@ -54,10 +60,10 @@ class IdentifyTests(unittest.TestCase):
         cases = {
             "wrong_link_type": ("https://www.douyin.com/user/self", "https://www.xiaohongshu.com/user/profile/" + "a" * 24, "https://x.com/someone",
                                 "https://x.com/i/article/2070017127701176534", "https://x.com/i/lists/1", "https://mp.weixin.qq.com/mp/profile_ext?action=home",
-                                "https://weibo.com/u/2656274875", "https://weibo.com/2656274875/profile", "https://www.bilibili.com/read/cv123", "https://space.bilibili.com/1", "https://www.kuaishou.com/profile/3x",
-                                "https://www.tiktok.com/@nba", "https://www.instagram.com/nasa/", "https://www.threads.com/@zuck", "https://v.douyin.com/"),
-            "unsupported": ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.zhihu.com/question/1", "https://www.reddit.com/r/a/comments/b", "https://github.com/a/b",
-                            "https://channels.weixin.qq.com/x", "https://example.com/video/7611845735025364265", "https://notdouyin.com/video/7611845735025364265",
+                                "https://weibo.com/u/2656274875", "https://weibo.com/2656274875/profile", "https://www.bilibili.com/read/cvwrong", "https://space.bilibili.com/1", "https://www.kuaishou.com/profile/3x",
+                                "https://www.tiktok.com/@nba", "https://www.instagram.com/nasa/", "https://www.threads.com/@zuck", "https://v.douyin.com/",
+                                "https://channels.weixin.qq.com/x", "https://www.zhihu.com/people/foo", "https://www.youtube.com/@example"),
+            "unsupported": ("https://github.com/a/b", "https://example.com/video/7611845735025364265", "https://notdouyin.com/video/7611845735025364265",
                             "https://www.douyin.com.evil.example/video/7611845735025364265", "file:///etc/passwd", "", "not a link"),
             "invalid_url": ("https://me:secret@www.douyin.com/video/7611845735025364265", "https://www.douyin.com:8443/video/7611845735025364265", "https://[broken/video/1"),
         }
@@ -67,9 +73,9 @@ class IdentifyTests(unittest.TestCase):
                     identify(link)
                 self.assertEqual(caught.exception.code, code, link)
                 self.assertNotIn("secret", caught.exception.message)
-        with self.assertRaises(SaveError) as caught:
-            identify("https://youtu.be/dQw4w9WgXcQ")
-        self.assertIn("YouTube", caught.exception.message)
+        self.assertEqual(identify("https://youtu.be/jNQXAC9IVRw").key, identify("https://www.youtube.com/watch?v=jNQXAC9IVRw").key)
+        self.assertEqual(identify("https://www.zhihu.com/question/123456789").platform, "zhihu")
+        self.assertEqual(identify("https://www.reddit.com/r/space/comments/1o4qgv3").platform, "reddit")
 
     def test_a_link_file_may_hold_share_texts_and_comments(self):
         text = ("# collection: 抖音收藏\n# https://x.com/comment/status/1\n#待看 https://x.com/a/status/9\n7.64 复制打开抖音，看看【某作者的作品】 https://v.douyin.com/iABC-1/ 01/02 u@S.yt\n"

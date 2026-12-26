@@ -32,8 +32,7 @@ IDLE = 15.0  # seconds an unused connection is trusted to be still there
 TRANSIENT = frozenset({"network_error", "timeout", "incomplete_download", "certificate_error", "server_error"})
 # Query names that identify a page or an image variant. Any other one may be a signature, a session or a sharer's
 # identity. Those are used in memory only and never written down.
-_KEPT = frozenset({"__biz", "mid", "idx", "sn", "chksm", "action", "album_id", "p", "v", "format", "name", "wx_fmt", "xsec_token",
-                   "xsec_source"})
+_KEPT = frozenset({"__biz", "mid", "idx", "sn", "chksm", "action", "album_id", "p", "v", "format", "name", "wx_fmt"})
 
 
 # Names that only mean something inside one network, and bare numbers, are nothing a public site may send us to.
@@ -86,7 +85,15 @@ def recorded(url: Any) -> str:
         parts = urllib.parse.urlsplit(url if isinstance(url, str) else "")
     except ValueError:
         return ""
-    kept = [chunk for chunk in parts.query.split("&") if urllib.parse.unquote(chunk.partition("=")[0]) in _KEPT]
+    names = _KEPT
+    host = (parts.hostname or "").lower().rstrip(".")
+    if host == "mp.weixin.qq.com" and parts.path == "/mp/videoplayer" and re.fullmatch(r"vid=wxv_[0-9]{1,32}", parts.query):
+        names = names | {"vid"}
+    if host == "facebook.com" or host.endswith(".facebook.com"):
+        names = names | {"story_fbid", "id", "fbid"}
+    if host == "channels.weixin.qq.com" and parts.path == "/finder-preview/pages/sph":
+        names = names | {"id"}
+    kept = [chunk for chunk in parts.query.split("&") if urllib.parse.unquote(chunk.partition("=")[0]) in names]
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "&".join(kept), ""))
 
 

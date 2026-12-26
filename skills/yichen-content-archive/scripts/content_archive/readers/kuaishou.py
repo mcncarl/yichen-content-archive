@@ -2,9 +2,10 @@
 
 import json
 import re
+import urllib.parse
 
 from ..files import SaveError
-from ..net import MOBILE
+from ..net import MOBILE, allowed
 from ..posts import Post, addresses, clean, counts, dig, first_url, prose, rows, stamp, usable
 
 NAME = "快手"
@@ -21,6 +22,33 @@ def match(parts, query):
     found = re.search(r"/(?:short-video|fw/(?:photo|long-video)|photo/[\w-]+)/([\w-]{8,32})(?:/|$)", parts.path)
     number = found[1] if found else query.get("photoId", "")
     return (number, f"https://www.kuaishou.com/short-video/{number}") if re.fullmatch(r"[\w-]{8,32}", number) else None
+
+
+def _larger(photo):
+    """Only public, unmuted MP4 versions visibly larger than the default rendition."""
+    manifest = photo.get("manifest")
+    if isinstance(manifest, str):
+        try:
+            manifest = json.loads(manifest)
+        except ValueError:
+            return []
+    if not all(isinstance(photo.get(k), int) and photo[k] > 0 for k in ("width", "height")):
+        return []
+    best, result = (photo["width"] * photo["height"], False), []
+    for group in rows(dig(manifest, "adaptationSet")):
+        for item in rows(group.get("representation")):
+            if item.get("hidden") is not False or item.get("mute") is not False:
+                continue
+            if not all(isinstance(item.get(k), int) and item[k] >= photo[k] for k in ("width", "height")):
+                continue
+            score = item["width"] * item["height"], item.get("videoCodec") == "avc"
+            if score[0] <= photo["width"] * photo["height"] or score <= best:
+                continue
+            urls = [u for raw in addresses(item.get("url"), item.get("backupUrl"))
+                    for u in [allowed(raw, MEDIA)] if u and urllib.parse.urlsplit(u).path.lower().endswith(".mp4")]
+            if urls:
+                best, result = score, urls
+    return result
 
 
 def read(work, session):
@@ -41,11 +69,14 @@ def read(work, session):
     if named and named[1] != work.id:
         raise SaveError("target_mismatch", "快手返回了另一条作品，没有保存。")
     host = next((name for name in dig(payload, "atlas", "cdn") or [] if isinstance(name, str)), "tx2.a.kwimgs.com")
+    higher = _larger(photo) if not atlas and session.memory.get("high_quality") else []
+    smaller = {higher[0]: clips} if higher else {}
+    clips = higher or clips
     return Post(
         id=work.id, url=work.url, kind="images" if atlas else "video", body=prose(photo.get("caption")) or "",
         author=clean(photo.get("userName")), published_at=stamp(photo.get("timestamp")),
         images=[path if path.startswith("http") else f"https://{host}/{path.lstrip('/')}" for path in atlas],
-        videos=[] if atlas else clips[:1], mirrors={} if atlas else {clips[0]: clips[1:]},
+        videos=[] if atlas else clips[:1], smaller=smaller, mirrors={} if atlas else {clips[0]: clips[1:]},
         cover=None if atlas else first_url([row.get("url") for row in rows(photo.get("coverUrls"))]),
         duration=None if atlas else int(photo.get("duration") or 0) // 1000 or None,
         metrics=counts(views=photo.get("viewCount"), likes=photo.get("likeCount"),

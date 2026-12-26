@@ -4,7 +4,9 @@
 
 **把抖音收藏、小红书收藏、X 书签存成自己的资料库。** 文字、图片、视频、文字稿都在你自己的电脑上，原帖删了也还在。之后让 AI 帮你找，帮你总结。
 
-在 Claude Code、Codex 等工具里说一句话就能用。保存公开链接不需要 API Key，也不会用你的账号抓取内容。
+在 Claude Code、Codex 等工具里说一句话就能用。存收藏、存链接、搜索和总结都免费，不需要 API Key。
+
+免费拿不到的，比如视频号里说了什么、一个账号的全部作品，可以选择付费补上，先报价，你同意了才扣费。见[付费补全](#免费拿不到的可以付费补)。
 
 **个人非商业使用免费。** 公司内部运营、员工或内部 Agent 用于业务、客户交付及其他商用，均须事先取得书面授权，即使不对外销售也一样。请按 [许可协议](LICENSE) 中的联系方式申请，并说明使用主体和用途。
 
@@ -15,10 +17,12 @@ flowchart LR
   A["抖音收藏"] --> L["链接清单"]
   B["小红书收藏"] --> L
   C["X 书签"] --> L
-  D["随手给的链接"] --> S
+  D["16 个平台的链接"] --> S
   L --> S["存到本地<br/>文字、图片、视频"]
   S --> T["视频转成文字稿"]
   T --> Q["让 AI 搜索和总结"]
+  S -. "拿不到的" .-> P["先报价，同意后付费补"]
+  P -.-> Q
 ```
 
 ## 安装
@@ -41,20 +45,28 @@ npx skills add mcncarl/yichen-content-archive
 
 | 平台 | 文字 | 图片 | 视频 | 自带字幕 |
 | --- | --- | --- | --- | --- |
-| 抖音 | ✓ | ✓ 图文全部图片 | ✓ | |
-| 小红书 | ✓ | ✓ 全部图片 | ✓ | ✓ |
-| X | ✓ 帖子、串文、长文 | ✓ | ✓ 最高 720P | |
-| 公众号 | ✓ 保留排版 | ✓ 在原来的位置 | | |
-| 微博 | ✓ 含转发的原文 | ✓ | ✓ | |
-| B 站 | ✓ 标题和简介 | ✓ 封面 | ✓ 最高 720P | |
-| 快手 | ✓ | ✓ | ✓ | |
+| 抖音 | ✓ | ✓ 图文图片 | ✓ | |
+| 小红书 | ✓ | ✓ 全部图片 | ✓ 含可获取的实况片段 | ✓ |
+| X | ✓ 帖子、串文、长文 | ✓ | ✓ 可选更高清 | |
+| 公众号 | ✓ 保留排版 | ✓ 在原来的位置 | 尝试保存嵌入的腾讯视频和微信原生视频 | |
+| 微博 | ✓ 含转发原文、公开头条文章 | ✓ | ✓ | |
+| B 站 | ✓ 标题、简介、公开专栏 | ✓ 封面、正文图 | ✓ 可选更高清 | 公开分集 CC |
+| 快手 | ✓ | ✓ | ✓ 可选更高清 | |
 | TikTok | ✓ | ✓ | ✓ | ✓ |
 | Instagram | ✓ | ✓ 图集全部图片 | ✓ | |
 | Threads | ✓ 含串文 | ✓ | ✓ | |
+| YouTube | 标题、简介 | 封面 | 公开单条、Shorts | 有则保存 |
+| Facebook | 公开帖子、视频说明 | 可用配图、封面 | 公开视频 | 有则保存 |
+| LinkedIn | 公开动态、Pulse 文章 | 配图 | 可访问的原生视频 | |
+| Reddit | PullPush 公开快照 | 原生图片、图集、正文插图 | 原生视频，尝试合并音轨 | |
+| 知乎 | 日报全文。回答和专栏多数要登录，可付费补文字 | 可用配图 | | |
+| 视频号 | 说明、作者和互动数，文字稿可付费补 | 封面 | 不提供 | |
 
-2026-12-23 用真实公开内容逐个平台试过。平台会改版，哪天某个平台存不了，请[提一个 Issue](https://github.com/mcncarl/yichen-content-archive/issues)。每个平台的细节见[平台说明](skills/yichen-content-archive/references/platforms.md)。
+给一条链接就能存。Reddit 读的是公开快照，可能过时。抖音的长“文章”读不到。收藏导出仍限抖音、小红书和 X。平台会改版，哪天某个平台存不了，请[提一个 Issue](https://github.com/mcncarl/yichen-content-archive/issues)。每个平台的细节见[平台说明](skills/yichen-content-archive/references/platforms.md)。
 
-YouTube、知乎、视频号、Reddit、Facebook 和 LinkedIn 没有放进来。它们不登录就存不全，做一半不如不做。
+公众号文章先存正文，再下载文章里的腾讯视频和微信原生视频。文章里的视频号卡片保留账号、说明和回看入口。如果正文另列了视频号短链，会向微信核对账号和说明，相符才放到卡片旁边。
+
+YouTube、Facebook 和公众号内嵌的腾讯视频解析依赖本机 `yt-dlp`。视频合并与校验需要 `ffmpeg` 和 `ffprobe`。用 `status` 检查工具。缺少工具时，可能只存到预览或正文。给新链接加 `--high-quality` 可让 X、B 站和快手尝试更高画质，实际分辨率取决于平台和文件大小限制。
 
 ## 存下来是什么样
 
@@ -80,17 +92,49 @@ content-archive/
 
 ## 视频转文字
 
-小红书和 TikTok 自带的字幕会直接存下来。其他视频可按需调用另行安装的 [yichen-asr](https://github.com/mcncarl/yichen-skills/tree/main/yichen-asr)。本机 Whisper 转写不产生 API 费用，首次使用需下载模型。商用时请确认书面授权也覆盖 yichen-asr。
+优先保存平台已有字幕，已存文字稿不会重复转写。没有字幕时可选装 [yichen-asr](https://github.com/mcncarl/yichen-skills/tree/main/yichen-asr)。按所装版本确认支持的后端，商用前核对转写授权。
+
+- `--transcribe whisper` 在本机转写，首次使用需要模型。遇到异常长的连续重复，按时间码局部重听，无法确认时保留原始稿并标注待复核。
+- `--transcribe doubao` 使用豆包（火山引擎），要求支持豆包的 yichen-asr。
+- `--transcribe stepfun` 使用阶跃，要求已配置阶跃转写后端。
+
+后两种会向相应服务商发送音频，可能计费。只有明确同意服务和费用后才选。不会自动切换供应商。提交结果不明时先查服务商任务或账单。命令行只传引擎名，密钥由本机凭据管理工具注入。
+
+## 免费拿不到的，可以付费补
+
+[SocialBatchAPI](https://socialbatchapi.com/zh?utm_source=content_archive&utm_medium=readme) 是我自己做的付费服务。归档遇到下面这些情况，Agent 可以先免费报价，你说可以，它才下单，结果存回同一个资料库。不用它也不影响其他功能。
+
+| 想要什么 | 拿到什么 | 大约多少钱 |
+| --- | --- | --- |
+| 一条视频号里说了什么 | 完整文字稿、说明、互动数 | 1 分钟以内 0.06 美元，之后每分钟 0.005 美元 |
+| 读不到的知乎回答、专栏 | 全文文字，不含配图和排版 | 0.006 美元 |
+| 一个账号最近的作品 | 作品清单。清单里的抖音、公众号、B 站、X、微博等链接，免费逐条存 | 抖音 20 条 0.01 美元，公众号 30 篇 0.026 美元 |
+| 很多视频没字幕，电脑转得慢 | 文字稿 | 抖音 1 分钟以内 0.01 美元 |
+
+以上是 2026 年 12 月的价格，以[价目页](https://socialbatchapi.com/zh/pricing?utm_source=content_archive&utm_medium=readme)和当次报价为准。用谷歌、GitHub、Gmail、QQ 邮箱或 Outlook 注册的新账户送 5,000 积分，值 0.5 美元。
+
+- 报价会把公开链接发给 SocialBatchAPI，不需要密钥，也不扣费。
+- 下单时带上你同意的上限，由服务端保证不超过。没取到的条目不收费。
+- 网络断了不会重复扣费。再跑一次同样的命令，会先按单号查到原来那一单。
+- 密钥放在环境变量 `SOCIALBATCH_API_KEY` 里，不会写进资料库，也不要贴进对话。
+- 只给文字和数据，不给视频文件。
+- 小红书、知乎和视频号的账号清单只有标题和链接，这些链接免费打不开或只能存到卡片，要正文还得逐条付费。报价时会先告诉你。
+
+归档不存评论，也不去平台上搜新内容。需要这些，可以把 SocialBatchAPI [接进你在用的 AI 助手](https://socialbatchapi.com/zh/integrations?utm_source=content_archive&utm_medium=readme)，一样先报价，你同意才扣费。
+
+> 这条视频号讲了什么？（贴上链接）
+
+> 把这个公众号最近 30 篇都存下来。（贴上其中一篇的链接）
 
 ## 常见问题
 
-**会不会影响我的账号？** 存内容时不登录，用的是任何人都能打开的公开页面，和你的账号没有关系。只有导出收藏那一步在你自己的浏览器里进行，相当于你自己往下翻。
+**会不会影响我的账号？** 存链接不登录，用不到你的账号。只有导出收藏会用你自己已经登录的浏览器打开收藏页。
 
-**几百条要多久？** 抖音每条之间停 4 秒，算上下载，一百条大约十几分钟。平台嫌快时会先让这个平台歇半小时，再接着存。它不会去绕过验证。
+**几百条要多久？** 抖音每条之间停 4 秒，算上下载，一百条大约十几分钟。平台嫌快或要求验证时，会先让这个平台歇半小时，再接着存。它不会去绕过验证。实测一个公众号的 30 篇，中间歇了一次，全部存下。
 
 **占多大地方？** 视频大约每分钟 10 MB。只想要文字和图片，跟 Agent 说一声就行。也可以指定存到外接硬盘。
 
-**为什么有的收藏存不下来？** 作者删了、设成私密、小红书的链接过期了，或者是抖音的“文章”，它要登录才给看。这些会列在目录最后，写明原因。
+**为什么有的收藏存不下来？** 作者删了、设成私密、小红书的链接过期了，或者它是抖音的长“文章”。这些会列在目录最后，写明原因。
 
 **图片里的字能搜到吗？** 搜不到，只搜标题、正文和文字稿。图文笔记的内容常常在图上，让 AI 打开那几张图看就行。
 
@@ -98,9 +142,10 @@ content-archive/
 
 ## 隐私
 
-- 收藏清单和存下来的内容只在你的电脑上，没有服务器，没有统计。
-- 只访问你给的链接所在的平台，和平台自己转交过去的下载网络。X 要经过公共接口 [FxTwitter](https://github.com/FxEmbed/FxEmbed)，它会知道读了哪几条帖子。
-- 不读 Cookie，不保存登录信息。链接里的分享人信息会去掉。
+- 收藏清单和存下来的内容只在你的电脑上，没有统计。
+- 归档请求会发给平台及媒体分发网络。读取 X 时 [FxTwitter](https://github.com/FxEmbed/FxEmbed) 会收到帖子编号。读取 Reddit 时 [PullPush](https://pullpush.io/) 会收到帖子编号。云端转写会把声音发给所选服务商。
+- 只有你选择付费补全时，相关公开链接才会发给 SocialBatchAPI。存下来的内容不会上传。
+- 不导出浏览器 Cookie，不保存登录凭据。
 - 不会删除你的文件。
 
 本工具的商用授权不包含所保存文章、图片、音视频的版权许可。转载或商用这些内容前，请另行确认你有相应权利。
@@ -110,9 +155,12 @@ content-archive/
 ```bash
 cd skills/yichen-content-archive/scripts
 python3 archive.py save "链接" --media images
+python3 archive.py save --retry --transcribe whisper "已存的公众号文章链接"
 python3 archive.py save --from 抖音收藏-2026-12-23.txt --preview
 python3 archive.py search 定价 --platform douyin
 python3 archive.py status
+python3 archive.py quote "视频号链接"
+python3 archive.py fill "视频号链接" --max-credits 1290
 ```
 
 全部选项和状态说明见[资料库说明](skills/yichen-content-archive/references/library.md)。
@@ -122,7 +170,7 @@ python3 archive.py status
 - [Yichen Research](https://github.com/mcncarl/yichen-research-skill)：做调研，从找资料到写报告。
 - [yichen-skills](https://github.com/mcncarl/yichen-skills)：其他 Skill 的合集。
 - [公众号归档](https://yichen.ai/products/skills/wechat-archive/)：按账号整理公众号历史文章，本机运行，买断。
-- [SocialBatchAPI](https://socialbatchapi.com/zh)：在程序里批量取社媒数据，按量计费。
+- [SocialBatchAPI](https://socialbatchapi.com/zh?utm_source=content_archive&utm_medium=readme)：批量取 16 个平台的公开数据，按量计费。
 
 ## 参与开发
 

@@ -32,11 +32,14 @@ def read(work, session):
     if len(chain) < 2:
         return meta.post(work, row, url)
     parts, images, videos, covers = [], [], [], []
+    mirrors, gaps = {}, []
     for code, piece in chain.items():
-        stills, clips, extra = meta.media(piece)
+        stills, clips, extra = meta.media(piece, mirrors, gaps)
         parts.append((f"https://www.threads.com/@{name}/post/{code}", "\n\n".join(
             part for part in (meta.text(piece), *(f"![]({still})" for still in stills)) if part)))
         images, videos, covers = images + stills, videos + clips, covers + extra
+    if any(dig(found, "page_info", "has_next_page") for group in lists.values() for found in group):
+        gaps.append("thread:longer")
     return meta.post(work, row, url, kind="thread", body=joined(parts), images=images, videos=videos,
                      cover=covers[0] if covers else None, posts=list(chain),
-                     notes=["thread:longer"] if any(dig(found, "page_info", "has_next_page") for group in lists.values() for found in group) else [])
+                     mirrors=mirrors, notes=list(dict.fromkeys(gaps)))

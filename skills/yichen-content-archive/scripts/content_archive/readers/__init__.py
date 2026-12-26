@@ -8,21 +8,18 @@ from typing import Dict, List, Tuple
 from ..files import SaveError
 from ..net import MOBILE, Session, allowed
 from ..posts import Work, usable
+from . import facebook, linkedin, reddit, wechat_channels, youtube, zhihu
 from . import bilibili, douyin, instagram, kuaishou, threads, tiktok, wechat, weibo, x, xiaohongshu
 
 READERS: Dict[str, ModuleType] = {
     "douyin": douyin, "xiaohongshu": xiaohongshu, "x": x, "wechat": wechat, "weibo": weibo, "bilibili": bilibili,
     "kuaishou": kuaishou, "tiktok": tiktok, "instagram": instagram, "threads": threads,
-}
-# Named so that a refusal can say why. Their public pages do not reliably give the content without signing in.
-OTHERS = {
-    "YouTube": ("youtube.com", "youtu.be"), "Facebook": ("facebook.com", "fb.watch"), "LinkedIn": ("linkedin.com",),
-    "Reddit": ("reddit.com", "redd.it"), "知乎": ("zhihu.com",), "视频号": ("channels.weixin.qq.com", "weixin.qq.com"),
+    "youtube": youtube, "facebook": facebook, "linkedin": linkedin, "reddit": reddit, "zhihu": zhihu, "wechat_channels": wechat_channels,
 }
 NOT_A_WORK = {
     "wechat": "公众号只支持单篇文章链接，账号主页、历史消息和合集不行。",
-    "bilibili": "B 站只支持视频链接，专栏、动态和番剧不行。",
-    "weibo": "微博只支持单条微博的链接，头条文章和视频频道页不行。",
+    "bilibili": "B 站支持视频和专栏文章，动态和番剧不行。",
+    "weibo": "微博支持单条微博和头条文章，视频频道页不行。",
 }
 # Links often stand right before Chinese words or inside brackets of a share text. None of these platforms needs more than ASCII.
 LINK = re.compile(r"(?i:https?)://[^\s<>\"'`\u0080-\U0010ffff]+")
@@ -54,10 +51,7 @@ def identify(url: str) -> Work:
             if found:
                 return Work(platform, *found)
         raise SaveError("wrong_link_type", NOT_A_WORK.get(platform, f"这不是单条{reader.NAME}内容的链接。请打开那条内容再复制链接。"))
-    for name, suffixes in OTHERS.items():
-        if _belongs(host, suffixes):
-            raise SaveError("unsupported", f"暂不支持{name}。它不登录就不稳定，存不全的平台没有放进来。")
-    raise SaveError("unsupported", "不在支持的 10 个平台里。")
+    raise SaveError("unsupported", f"不在支持的 {len(READERS)} 个平台里。")
 
 
 def ready(work: Work) -> None:

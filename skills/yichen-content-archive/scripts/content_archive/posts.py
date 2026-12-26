@@ -71,9 +71,9 @@ def count(value: Any) -> Any:
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
-        return int(value) if value == value and value >= 0 else None
+        return int(value) if 0 <= value < float("inf") else None
     text = str(value).strip()
-    if re.fullmatch(r"\d[\d,]*", text):
+    if len(text) <= 64 and re.fullmatch(r"\d[\d,]*", text):
         return int(text.replace(",", ""))
     return text if re.fullmatch(r"\d[\d.,]*\s?[kKmMbBwW千万亿]\+?", text) else None
 

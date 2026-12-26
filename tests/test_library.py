@@ -179,7 +179,7 @@ class LibraryTests(ArchiveCase):
 class CommandTests(ArchiveCase):
     def test_a_preview_asks_nobody_and_writes_nothing(self):
         wire = online(self, {})
-        out = self.save(DOUYIN, X, "https://youtu.be/dQw4w9WgXcQ", DOUYIN, "--preview", "--transcribe", "stepfun")
+        out = self.save(DOUYIN, X, "https://example.org/video/unsupported", DOUYIN, "--preview", "--transcribe", "stepfun")
         self.assertEqual(out["counts"], {"links": 4, "to_do": 2, "unsupported": 1, "repeated": 1})
         self.assertEqual(out["platforms"]["x"]["asks"], ["api.fxtwitter.com", "pbs.twimg.com", "video.twimg.com"])
         self.assertIn("StepFun", out["speech"])

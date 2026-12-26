@@ -5,6 +5,7 @@ import json
 import re
 import urllib.parse
 
+from . import weibo_article
 from ..files import SaveError
 from ..posts import Post, clean, counts, dig, first_url, prose, rows, stamp, usable
 
@@ -29,6 +30,9 @@ def number(code):
 
 
 def match(parts, query):
+    article = weibo_article.match(parts, query)
+    if article:
+        return article
     found = re.fullmatch(r"/(?:(?:2/)?detail|status|\d{5,12})/([0-9A-Za-z]{7,24})/?", parts.path)
     code = found[1] if found else query.get("layerid") or query.get("weibo_id") or ""
     if not re.fullmatch(r"\d{12,24}|(?=.*[0-9A-Z])[0-9A-Za-z]{8,10}", code):  # /12345/profile is an account
@@ -52,6 +56,8 @@ def _visit(session):
 
 
 def read(work, session):
+    if work.id.startswith("article-"):
+        return weibo_article.read(work, session)
     if "visitor" not in session.memory:
         _visit(session)
     page = session.get(f"https://weibo.com/ajax/statuses/show?id={work.id}", HEADERS)

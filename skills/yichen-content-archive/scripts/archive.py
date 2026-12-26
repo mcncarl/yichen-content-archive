@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Save public posts from ten platforms into one local library, then search it."""
+"""Save public posts from 16 platforms into one local library, then search it."""
 
 import sys
 from pathlib import Path

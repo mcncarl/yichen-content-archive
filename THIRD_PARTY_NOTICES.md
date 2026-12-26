@@ -65,3 +65,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Optional media tools and data sources
+
+The user may separately install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org/) including ffprobe. They run as local commands and are not bundled. Reddit submissions come from the public [PullPush](https://pullpush.io/) snapshot index. X posts use [FxTwitter](https://github.com/FxEmbed/FxEmbed). These services receive the requested identifiers. Their terms apply independently.
+
+The optional commands `quote` and `fill` send public links to [SocialBatchAPI](https://socialbatchapi.com), a paid service by the author of this Skill, under its own [terms](https://socialbatchapi.com/terms) and [privacy policy](https://socialbatchapi.com/privacy). Nothing is sent to it otherwise.

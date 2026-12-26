@@ -12,7 +12,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from .files import SaveError, digest, new_dir, plain, read_json, replace_json, replace_text, safe_name
+from .files import SaveError, digest, new_dir, offloaded, plain, read_json, replace_json, replace_text, safe_name
 
 SCHEMA = "content-archive/1"
 LEFTOVER = re.compile(r"\.speech-\w{8}|(?:metadata\.json|content\.md|transcript(?:-\d+)?\.txt)\.tmp|(?:video(?:-\d+)*\.mp4|cover\.\w+)\.part")
@@ -25,6 +25,7 @@ README = """# 内容归档
 - `index.json`：给 AI 和程序读的目录。
 - `unavailable.json`：打不开的链接和原因，下次不再重复请求。
 - `runs/`：每次运行的记录。
+- `lists/`、`orders/`：付费补全时才有，是作品清单和每一单的记录。别删没完成的单，靠它避免重复扣费。
 
 想写笔记，直接写在每条的 `content.md` 里。改过的文件不会被程序覆盖。上面四个文件会重写，不要往里写。
 
@@ -71,12 +72,20 @@ def _sound(facts: Any) -> Optional[Dict[str, Any]]:
     return sound
 
 
+def current_videos(facts: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Files kept from an earlier version of an article are never sent for transcription."""
+    clips = facts["videos"]
+    if facts.get("platform") == "wechat":
+        return [row for row in clips if not row.get("gone")]
+    return clips
+
+
 def silent(facts: Dict[str, Any]) -> bool:
     """Whether an engine has listened to every video and heard nobody speak. That is an answer, nothing is missing. An
     earlier version stopped at the first video without speech and did not write down how many it had heard."""
     gap = facts.get("transcript_gap") or {}
     heard = gap.get("videos") if isinstance(gap.get("videos"), int) else 1
-    return not facts.get("transcript") and gap.get("reason") == "no_speech" and heard >= len(facts["videos"])
+    return not facts.get("transcript") and gap.get("reason") == "no_speech" and heard >= len(current_videos(facts))
 
 
 def _platforms() -> Any:
@@ -128,7 +137,7 @@ class Library:
                     self.leftovers += (folder / "images").glob("[0-9]*.part") if facts["images"] else []
                 names, text = facts.get("content_sha256") or [], folder / "content.md"
                 # Two names mean that a run ended between the metadata and the text. Then the text may still be the older one.
-                if not text.exists() or (len(names) > 1 and digest(text) in names[1:]):
+                if not offloaded(text) and (not text.exists() or (len(names) > 1 and digest(text) in names[1:])):
                     facts["lost_text"] = True
                 self._add(folder.relative_to(self.root).as_posix(), facts)
         self.run = max(number for number in [0, *numbers] if isinstance(number, int)) + 1
@@ -190,8 +199,9 @@ class Library:
         return new_dir(self.root / "items" / platform / f"{day}-{safe_name(name, post.author, 'post', size=90)}-{safe_name(post.id, chars=40)}")
 
     @contextmanager
-    def locked(self) -> Iterator[None]:
-        """Only one run may write at a time. The system drops the lock when the program ends, however it ends."""
+    def locked(self, strict: bool = False) -> Iterator[None]:
+        """Only one run may write at a time. The system drops the lock when the program ends, however it ends. Where money is
+        at stake, a drive that knows no locks is no place to work."""
         with (self.root / ".lock").open("a+") as handle:
             try:
                 if os.name == "nt":
@@ -202,8 +212,9 @@ class Library:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except (BlockingIOError, PermissionError):
                 raise SaveError("busy", "另一个归档任务正在写这个文件夹，等它结束再来。") from None
-            except OSError:
-                pass  # some network drives know no locks
+            except OSError:  # some network drives know no locks
+                if strict:
+                    raise SaveError("no_lock", "这个磁盘不支持文件锁，两个任务可能会重复下单，所以没有下单。付费补全请把资料库放在本机磁盘或外接硬盘。") from None
             yield
 
     def rows(self) -> List[Dict[str, Any]]:

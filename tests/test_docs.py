@@ -42,8 +42,7 @@ class DocumentTests(unittest.TestCase):
             for reader in readers.READERS.values():
                 with self.subTest(file=path.name, platform=reader.NAME):
                     self.assertIn(reader.NAME, text(path))
-        for name in readers.OTHERS:
-            self.assertIn(name, text(SKILL / "references/platforms.md"))
+        self.assertEqual(len(readers.READERS), 16)
 
     def test_every_command_in_the_guides_is_accepted(self):
         commands = [line for path in (*GUIDES, ROOT / "README.md", ROOT / "README.en.md") for line in re.findall(r'^python3 \S*archive\.py"? (.+)$', text(path), re.M)]

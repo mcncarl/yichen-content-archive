@@ -3,7 +3,7 @@
 Only exact article links are accepted: ``/s/<id>`` or ``/s?__biz=&mid=&idx=&sn=``. Account pages, history and
 albums are refused, nothing is searched, and the WeChat client is never touched. The page is read anonymously.
 A deleted, blocked, migrated or verification page is never reported as an article. An image post keeps its caption
-and ordered pictures. Embedded videos leave a visible placeholder and are not downloaded.
+and ordered pictures. Embedded videos get ordered placeholders for the archive reader.
 """
 
 from __future__ import annotations
@@ -344,6 +344,13 @@ def _visible_len(text: str) -> int:
     return len("".join(text.split()))
 
 
+# A player address occasionally appears both as a hyperlink and its visible label.
+_TEMPORARY = re.compile(
+    r"(?i)(?:https?:)?//(?:[a-z0-9-]+\.)*(?:mpvideo\.qpic\.cn|findermp\.video\.qq\.com|finder\.video\.qq\.com|"
+    r"ugccsy\.qq\.com|tc\.qq\.com|v\.smtcdns\.com|ltsyz\.gtimg\.com)(?=[/:?#]|$)[^\s<>]*"
+)
+
+
 def safe_http_url(value: Optional[str]) -> Optional[str]:
     if not value:
         return None
@@ -362,7 +369,13 @@ def safe_http_url(value: Optional[str]) -> Optional[str]:
         return None
     if parsed.username is not None or parsed.password is not None:
         return None
-    if (parsed.hostname or "").lower() == ARTICLE_HOST:  # an author's own session parameters are not part of the article
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if _TEMPORARY.match(url):
+        return None  # ephemeral media addresses never belong in a saved article
+    if host in {"weixin.qq.com", "channels.weixin.qq.com"} and "/sph" in parsed.path:
+        from .readers.wechat_card import share_url
+        return share_url({"href": url})
+    if host == ARTICLE_HOST:  # an author's own session parameters are not part of the article
         return recorded(url.replace("&amp;", "&"))  # page source sometimes escapes the separators twice
     return url
 
@@ -381,34 +394,52 @@ def video_info(tag: str, attrs: Dict[str, str]) -> Dict[str, Any]:
     try:
         parsed = urllib.parse.urlsplit(html.unescape(src.strip()))
         host = (parsed.hostname or "").lower()
-        params = dict(_parse_query(parsed.query))
+        params = _parse_query(parsed.query)
     except ValueError:
-        host, params = "", {}
-    vid = _video_id(
-        attrs.get("data-mpvid"),
-        attrs.get("data-vid"),
-        attrs.get("vid"),
-        params.get("vid"),
-        params.get("mpvid"),
-        attrs.get("data-feedid"),
-    )
+        host, params = "", []
+    ids = [attrs.get(name) for name in ("data-mpvid", "data-vid", "vid")]
+    ids.extend(value for name, value in params if name in ("vid", "mpvid"))
     if tag == "mp-common-videosnap":
+        ids.append(attrs.get("data-feedid"))
         kind = "channels_video"
     elif host == "v.qq.com" or host.endswith(".v.qq.com"):
         kind = "tencent_video"
-    elif attrs.get("data-mpvid") or (vid or "").startswith("wxv_") or host == ARTICLE_HOST:
+        match = re.fullmatch(r"/x/(?:page|cover/[^/]+)/([a-zA-Z0-9]{11})\.html", parsed.path)
+        if match:
+            ids.append(match[1])
+    elif attrs.get("data-mpvid") or any((v or "").startswith("wxv_") for v in ids) or host == ARTICLE_HOST:
         kind = "wechat_video"
     elif tag == "video":
         kind = "html5_video"
     else:
         kind = "embedded_video"
+    values = {value.strip() for value in ids if value and value.strip()}
+    vid = _video_id(*values) if len(values) == 1 else None
     info: Dict[str, Any] = {
         "kind": kind,
         "vid": vid,
         "title": clean_meta_text(
-            attrs.get("data-title") or attrs.get("data-desc") or attrs.get("title"), 120
+            attrs.get("data-title") or attrs.get("data-desc") or attrs.get("title"),
+            # A Channels card carries a full caption, often longer than the title.
+            4096 if kind == "channels_video" else 120,
         ),
     }
+    if len(values) > 1 or any(attrs.get(flag, "0").strip().lower() not in ("0", "false")
+                              for flag in ("data-isdisabled", "data-disabled", "data-isprivate", "data-ispay",
+                                           "data-isdrm", "data-forbid-download")):
+        info.update(restricted=True, vid=None)
+    elif kind == "channels_video" and attrs.get("data-type", "video").lower() != "video":
+        info["other_card"] = True
+    elif kind == "channels_video":
+        from .readers.wechat_card import can_check_caption, card_ids, share_url
+        share = share_url(attrs)
+        if share:
+            info["share_url"] = share
+        elif can_check_caption(attrs, info["title"]):
+            info["check_body_share"] = True
+            ids = card_ids(attrs)
+            if ids:
+                info["ids"] = ids
     account = clean_meta_text(attrs.get("data-nickname"), 80)
     if account:
         info["account"] = account
@@ -514,6 +545,7 @@ class MarkdownBuilder:
             self.closed = True
 
     def text(self, data: str) -> None:
+        data = _TEMPORARY.sub("（临时媒体地址已省略）", data)
         if self.skip_depth:
             if self.svg_depth and not any(frame.tag in {"style", "script", "title", "desc"} for frame in self.stack[-2:]):
                 self.svg_text += _visible_len(data)
@@ -975,7 +1007,7 @@ def decode_js_string(value: str) -> str:
 def clean_meta_text(value: Optional[str], limit: int = 300) -> Optional[str]:
     if value is None:
         return None
-    text = str(value).translate(INVISIBLE_CHARS)
+    text = _TEMPORARY.sub("（临时媒体地址已省略）", str(value).translate(INVISIBLE_CHARS))
     text = "".join(
         " " if unicodedata.category(ch) in {"Cc", "Zl", "Zp"} else ch for ch in text
     )
@@ -1402,7 +1434,7 @@ def verify_identity(article: KnownArticle, page: PageExtraction) -> None:
         raise SaveError("target_mismatch", REASONS["target_mismatch"])
 
 
-def read(url: str, session: Any) -> Tuple[KnownArticle, PageExtraction]:
+def read(url: str, session: Any, *, on_verified=None) -> Tuple[KnownArticle, PageExtraction]:
     """Fetch one article page once. Raise SaveError with the page's own reason when it holds no article."""
     article = normalize_article_url(url)
     response = session.get(article.canonical_url, dict(HEADERS))
@@ -1425,6 +1457,8 @@ def read(url: str, session: Any) -> Tuple[KnownArticle, PageExtraction]:
     if reason:
         raise failure_error(reason, html_text)
     verify_identity(article, page)
+    if on_verified and page.videos:
+        on_verified(html_text, page.videos)
     return article, page
 
 

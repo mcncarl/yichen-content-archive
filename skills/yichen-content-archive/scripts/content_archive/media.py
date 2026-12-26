@@ -37,9 +37,9 @@ def _type(answer: Any) -> str:
     return (answer.headers.get("Content-Type") or "").partition(";")[0].strip().lower()
 
 
-def _open(session: Session, reader: Any, url: str, accept: str) -> Any:
+def _open(session: Session, reader: Any, url: str, accept: str, direct: bool = False) -> Any:
     headers = {"Accept": accept, **({"Referer": reader.REFERER} if reader.REFERER else {})}
-    answer = session.start(url, reader.MEDIA, headers, timeout=45.0, onward=True)
+    answer = session.start(url, reader.MEDIA, headers, timeout=45.0, follow=not direct, onward=not direct)
     if answer.status != 200:
         answer.close()
         usable(answer, reader.NAME)
@@ -119,6 +119,18 @@ def _whole(path: Path) -> bool:
     return {b"moov", b"mdat"} <= set(parts) and all(end <= total for _, end in parts.values())
 
 
+def _has_video(path: Path) -> bool:
+    """Check the untrusted MP4 sent by a resolver before making it permanent."""
+    _, parts = _parts(path)
+    start, end = parts.get(b"moov", (0, 0))
+    a, b = parts.get(b"mdat", (0, 0))
+    if b <= a or end <= start:
+        return False
+    with path.open("rb") as handle:
+        handle.seek(start)
+        return b"vide" in handle.read(min(end - start, 16 * 1024 * 1024))
+
+
 def mute(path: Path) -> bool:
     """Whether an MP4 has no sound track. Any doubt counts as sound."""
     try:
@@ -186,7 +198,7 @@ def save_cover(session: Session, reader: Any, url: Optional[str], folder: Path, 
 
 
 def save_video(session: Session, reader: Any, urls: List[str], path: Path, megabytes: int, deadline: float = float("inf"),
-               smaller: Sequence[str] = (), settle: bool = False) -> Path:
+               smaller: Sequence[str] = (), settle: bool = False, direct: bool = False) -> Path:
     """Stream one MP4 into place. A broken transfer starts over, and half a file never stays behind.
 
     The urls lead to the same file. A smaller version is taken when that file exceeds the limit or is refused. When it was
@@ -196,7 +208,7 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
     partial, most = path.with_name(path.name + ".part"), megabytes * 1024 ** 2
 
     def stream(url: str) -> None:
-        with _open(session, reader, url, "video/mp4,video/*;q=0.9,*/*;q=0.5") as answer, partial.open("wb") as handle:
+        with _open(session, reader, url, "video/mp4,video/*;q=0.9,*/*;q=0.5", direct) as answer, partial.open("wb") as handle:
             if _type(answer) not in UNNAMED | {"video/mp4", "video/quicktime"}:
                 raise SaveError("unexpected_type", "返回的不是 MP4 视频。")
             expected, written, told = _size(answer), 0, time.monotonic()
@@ -218,7 +230,9 @@ def save_video(session: Session, reader: Any, urls: List[str], path: Path, megab
                 if not written and chunk[4:8] not in BOXES:
                     raise SaveError("unexpected_type", "返回的不是 MP4 视频。")
                 written += handle.write(chunk)
-        if not written or (written != expected if expected is not None else not _whole(partial)):
+        if not written or (expected is not None and written != expected) or ((direct or expected is None) and not _whole(partial)):
+            raise SaveError("incomplete_download", "视频没有传完整。")
+        if direct and not _has_video(partial):
             raise SaveError("incomplete_download", "视频没有传完整。")
 
     try:

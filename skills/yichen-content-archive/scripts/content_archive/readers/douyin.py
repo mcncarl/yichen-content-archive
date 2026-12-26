@@ -1,10 +1,15 @@
-"""Douyin videos and picture posts, read from the public share page."""
+"""Douyin videos and picture posts. The share page keeps the text of long articles to itself."""
 
 import re
 
 from ..files import SaveError
 from ..net import MOBILE
 from ..posts import Post, addresses, assigned, clean, counts, dig, first_url, prose, rows, stamp, usable
+
+try:
+    from . import douyin_article
+except ImportError:  # this build cannot read visible pages
+    douyin_article = None
 
 NAME = "抖音"
 HOSTS = ("douyin.com", "iesdouyin.com")
@@ -15,36 +20,52 @@ GAP = 4.0  # faster reading ends in a browser check that lasts for a while
 
 
 def match(parts, query):
-    found = re.search(r"/(video|note|slides|article)/(\d{6,24})(?:/|$)", parts.path)
+    found = re.search(r"/(video|note|slides|article)/([0-9]{6,24})(?:/|$)", parts.path)
     number = found[2] if found else query.get("modal_id", "")
-    if not re.fullmatch(r"\d{6,24}", number):
+    if not re.fullmatch(r"[0-9]{6,24}", number):
         return None
     kind = found[1].replace("slides", "note") if found else "video"
     return number, f"https://www.douyin.com/{kind}/{number}"
 
 
 def read(work, session):
+    if "/article/" in work.url and douyin_article and session.memory.get("douyin_browser") is True:
+        return douyin_article.read(work, session)
     page = usable(session.get(f"https://www.iesdouyin.com/share/video/{work.id}/", {"User-Agent": MOBILE}), NAME).text()
     if "waf-jschallenge" in page or "captcha" in page and "_ROUTER_DATA" not in page:
         raise SaveError("rate_limited", "抖音嫌访问太快，要求先做浏览器验证。这里不会绕过它，过一阵再接着存。")
     state = assigned(page, "window._ROUTER_DATA")
     for part in (dig(state, "loaderData") or {}).values():
         info = dig(part, "videoInfoRes")
-        for item in rows(dig(info, "item_list")):
-            if str(item.get("aweme_id")) == work.id:
-                return _post(work, item)
         for row in rows(dig(info, "filter_list")):
             if str(row.get("aweme_id")) == work.id:
                 why = str(row.get("filter_reason") or "")
-                if "article" in why:  # alive, but only the app and signed-in pages show the text
-                    raise SaveError("unsupported", "这是抖音的“文章”，不登录读不到正文，存不了。")
                 if re.search("self_see|not_exist|delete|private|friend|audit|review", why, re.I) or not why:
                     raise SaveError("not_found", "这条抖音已删除、设为私密或不公开。")
-                raise SaveError("not_available", f"抖音没有给出这条作品，它写的原因是 {clean(why[:60])}。")
+                if why.lower() == "long_article_low_version":
+                    return _article(work, session)
+                raise SaveError("not_available", "抖音的分享页没有提供这条作品。")
+        for item in rows(dig(info, "item_list")):
+            if str(item.get("aweme_id")) == work.id:
+                return _post(work, item, session)
     raise SaveError("unexpected_response", "抖音的分享页里没有这条作品，页面可能改版了，也可能这次没有放行。")
 
 
-def _post(work, item):
+def _article(work, session):
+    if douyin_article:
+        return douyin_article.read(work, session)
+    raise SaveError("unsupported", "这是抖音的“文章”，分享页不给正文，免费读不到。")
+
+
+def _post(work, item, session=None):
+    # A long article can have video.play_addr pointing only to background music.
+    if "/article/" in work.url or str(item.get("aweme_type")) == "163" or item.get("article_info"):
+        details = item.get("article_info")
+        for flags in (item, details, item.get("status")):
+            if isinstance(flags, dict) and any(flags.get(k) in (True, 1, "1") for k in (
+                    "is_private", "is_delete", "is_pay", "is_paid", "is_locked", "need_login")):
+                raise SaveError("not_available", "抖音没有公开这篇文章的完整正文，已停止。")
+        return _article(work, session)
     images = [found for row in rows(item.get("images")) for found in [addresses(row.get("url_list"))] if found]
     video, stats = item.get("video") or {}, item.get("statistics") or {}
     clips = addresses(dig(video, "play_addr", "url_list"))
