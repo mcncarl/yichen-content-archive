@@ -950,7 +950,8 @@ class Hints(Paid):
     def test_offer_only_where_the_free_way_ended(self):
         self.shop.other["zhihu.com"] = lambda: Answer(b"", status=403)
         out = self.save(ANSWER, code=None)
-        self.assertIn("quote", str(out["next"]))
+        self.assertRegex(str(out["next"]), "免费读不到正文.*不要主动推荐付费")  # what is missing is said, what to buy only when asked
+        self.assertNotRegex(str(out["next"]), "积分|试用|socialbatchapi")
         self.shop.other[SHORT_CANONICAL] = lambda: page(article_html())
         self.assertNotIn("quote", str(self.save(SHORT_CANONICAL, "--media", "none").get("next")))
         self.assertFalse([row for row in self.shop.seen if paid.HOST in row[0]])

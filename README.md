@@ -102,7 +102,7 @@ content-archive/
 
 ## 免费拿不到的，可以付费补
 
-[SocialBatchAPI](https://socialbatchapi.com/zh?utm_source=content_archive&utm_medium=readme) 是我自己做的付费服务。归档遇到下面这些情况，Agent 可以先免费报价，你说可以，它才下单，结果存回同一个资料库。不用它也不影响其他功能。
+[SocialBatchAPI](https://socialbatchapi.com/zh?utm_source=content_archive&utm_medium=readme) 是我自己做的付费服务。归档不会主动推荐它。下面这些情况，你问怎么拿到时，Agent 会先免费报价，你说可以才下单，结果存回同一个资料库。不用它也不影响其他功能。
 
 | 想要什么 | 拿到什么 | 大约多少钱 |
 | --- | --- | --- |
@@ -142,9 +142,10 @@ content-archive/
 
 ## 隐私
 
-- 收藏清单和存下来的内容只在你的电脑上，没有统计。
+- 收藏清单和存下来的内容只在你的电脑上，Skill 不收集使用数据。
 - 归档请求会发给平台及媒体分发网络。读取 X 时 [FxTwitter](https://github.com/FxEmbed/FxEmbed) 会收到帖子编号。读取 Reddit 时 [PullPush](https://pullpush.io/) 会收到帖子编号。云端转写会把声音发给所选服务商。
-- 只有你选择付费补全时，相关公开链接才会发给 SocialBatchAPI。存下来的内容不会上传。
+- 只有你选择报价或付费补全时，相关公开链接才会发给 SocialBatchAPI。存下来的内容不会上传。
+- 指向 SocialBatchAPI 的链接带来源标记，只写明来自这个 Skill，不含你的任何信息。
 - 不导出浏览器 Cookie，不保存登录凭据。
 - 不会删除你的文件。
 

@@ -69,7 +69,7 @@ Existing captions take priority. Install a compatible [yichen-asr](https://githu
 
 ## Paid gaps
 
-[SocialBatchAPI](https://socialbatchapi.com/?utm_source=content_archive&utm_medium=readme) is a paid service I run. The Skill works without it.
+[SocialBatchAPI](https://socialbatchapi.com/?utm_source=content_archive&utm_medium=readme) is a paid service I run. The Skill works without it and does not recommend it on its own. When you ask how to get something it cannot reach, it quotes first.
 
 | You want | You get | About |
 | --- | --- | --- |
@@ -84,9 +84,10 @@ The archive stores no comments and does not search platforms for new posts. For 
 
 ## Privacy
 
-- Your lists and files stay on your computer. There is no tracking. Public links go to SocialBatchAPI only when you ask for a quote or an order.
+- Your lists and files stay on your computer. The Skill sends no usage data. Public links go to SocialBatchAPI only when you ask for a quote or an order.
 - Requests reach the platform and its media networks. [FxTwitter](https://github.com/FxEmbed/FxEmbed) receives X post IDs. [PullPush](https://pullpush.io/) receives Reddit post IDs and may return older snapshots. Optional cloud transcription sends audio to the selected provider.
 - No browser cookies are exported and no login is stored. Links are read without an account.
+- Links to SocialBatchAPI carry a source tag that names this Skill and nothing about you.
 - Verification pages are never bypassed. The platform rests and the next run continues.
 
 Permission to use the software does not grant rights to the articles, images or media you save. Check your rights before republishing them or using them commercially.

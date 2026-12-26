@@ -811,13 +811,14 @@ def recent_list(library: Library, order: Order, report: Report, rebuy: bool = Fa
 
 
 def hints(run_rows: Iterable[Dict[str, Any]]) -> List[str]:
-    """Said once at the end of a run, and only where the free way has come to its end. A platform that only wants a pause is no reason to pay."""
+    """What the free way does not reach, said once at the end of a run. What to do about it is said when the user asks, and a
+    platform that only wants a pause is no case for it."""
     listed = list(run_rows)
     found = []
     if any(row.get("platform") == "wechat_channels" and "text:preview_only" in row.get("missing", []) for row in listed):
-        found.append("视频号免费只能存到卡片。想知道视频里说了什么，可以付费补文字稿。用户愿意的话，先用 quote 加这条链接免费查价。")
+        found.append("视频号免费只能存到卡片，视频里说了什么拿不到。")
     closed = sum(row.get("status") in {"failed", "unavailable", "unsupported"} and row.get("reason") in CLOSED and bool(row.get("platform"))
                  for row in listed)
     if closed:
-        found.append(f"有 {closed} 条免费读不到正文。用户着急要的话，可以用 quote 加链接免费查价，看付费能不能补。")
-    return found
+        found.append(f"有 {closed} 条免费读不到正文。")
+    return [*found, "如实告诉用户缺什么。用户问怎么拿到时，用 quote 加链接免费查价，不要主动推荐付费。"] if found else []
