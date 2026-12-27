@@ -38,11 +38,22 @@ class DocumentTests(unittest.TestCase):
         self.assertNotRegex(fields["description"], r"[<>]|: ")
 
     def test_every_platform_is_described_everywhere(self):
-        for path in (ROOT / "README.md", SKILL / "SKILL.md", SKILL / "references/platforms.md"):
+        places = {path.name: text(path) for path in (ROOT / "README.md", SKILL / "SKILL.md", SKILL / "references/platforms.md")}
+        places["the drawing in README.md"] = places["README.md"].split("```mermaid")[1].split("```")[0]
+        for place, words in places.items():
             for reader in readers.READERS.values():
-                with self.subTest(file=path.name, platform=reader.NAME):
-                    self.assertIn(reader.NAME, text(path))
+                with self.subTest(place=place, platform=reader.NAME):
+                    self.assertIn(reader.NAME, words)
         self.assertEqual(len(readers.READERS), 16)
+
+    def test_both_front_pages_name_the_same_prices_and_the_maker(self):
+        offers = [text(ROOT / name).split(heading)[1].split("\n## ")[0] for name, heading in (("README.md", "## 免费拿不到的"), ("README.en.md", "## Paid gaps"))]
+        chinese, english = (sorted(float(price) for price in re.findall(r"\b0\.\d+", offer)) for offer in offers)
+        self.assertGreater(len(chinese), 10)
+        self.assertEqual(chinese, english)
+        for words, maker in ((offers[0], "是逸尘做的付费服务"), (offers[1], "a paid service by Yichen"),
+                             (text(SKILL / "SKILL.md"), "作者逸尘的付费服务"), (text(SKILL / "references/platforms.md"), "作者逸尘的付费服务")):
+            self.assertIn(maker, words)
 
     def test_every_command_in_the_guides_is_accepted(self):
         commands = [line for path in (*GUIDES, ROOT / "README.md", ROOT / "README.en.md") for line in re.findall(r'^python3 \S*archive\.py"? (.+)$', text(path), re.M)]

@@ -2,15 +2,45 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md)
 
-**Turn your Douyin favourites, Xiaohongshu collections and X bookmarks into a library of your own.** Text, pictures, videos and transcripts live on your computer and stay there when the original disappears. Your AI agent can then search and summarise them.
+**This is a Skill. Install it in Claude Code, Codex or similar tools and just ask.** It turns your Douyin favourites, Xiaohongshu collections and X bookmarks into a library of your own. Text, pictures, videos and transcripts live on your computer and stay there when the original disappears. Your AI agent can then search and summarise them.
 
-Use this Skill in Claude Code, Codex or similar tools. Saving favourites and links, searching and summarising are free and need no API key.
+Saving favourites, saving links from 16 platforms, searching and summarising are free and need no API key.
 
-What the free way cannot reach, such as the words of a WeChat Channels video or all posts of an account, can be bought. You see a free quote first and nothing is charged without your approval. See [paid gaps](#paid-gaps).
+What the free way cannot reach, such as the comments on a Xiaohongshu note, the words of a WeChat Channels video or a creator's rates, can be bought. You see a free quote first and nothing is charged without your approval. See [paid gaps](#paid-gaps).
 
 **Free for personal, non-commercial use.** Get prior written permission before using this Skill for company operations, internal business workflows run by staff or agents, client work or other commercial purposes, even without resale. Use the contact details in the [license](LICENSE) and describe who will use it and for what purpose.
 
 This Skill includes archiving and bookmark export. Yichen Research's MIT license covers its own code. Reused code and external tools retain their respective terms. See [sources and notices](THIRD_PARTY_NOTICES.md).
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 460}}}%%
+flowchart TD
+    A["<b>All your favourites</b><br/>Douyin, Xiaohongshu and X bookmarks<br/>Export once, every post is saved"]:::free
+    B["<b>Single links from 16 platforms</b><br/>Douyin, Xiaohongshu, X, WeChat articles, Weibo<br/>Bilibili, Kuaishou, WeChat Channels, Zhihu, TikTok, Instagram<br/>Threads, YouTube, Facebook, LinkedIn, Reddit"]:::free
+    E[("<b>A library on your computer</b><br/>Text, pictures, videos and their transcripts<br/>It stays when the original disappears")]:::lib
+    F["<b>Search it any time</b><br/>Titles, text and transcripts"]:::free
+    G["<b>Let your AI summarise it</b><br/>Every point comes with its source link"]:::free
+    S["<b>Need more? Connect SocialBatchAPI</b><br/>Ask in your AI assistant, see the price, pay only if you agree<br/>New accounts can claim trial credits"]:::key
+    P1["<b>Read real comments</b><br/>Xiaohongshu and Douyin<br/>What buyers really say"]:::paid
+    P2["<b>Collect in bulk</b><br/>WeChat articles of an account<br/>Transcripts of long Channels videos<br/>What other accounts just posted"]:::paid
+    P3["<b>Compare creators' rates</b><br/>Xiaohongshu and Douyin<br/>Listed rates, audience data"]:::paid
+
+    A -->|save, free| E
+    B -->|save, free| E
+    E -->|use, free| F
+    E -->|use, free| G
+    E -.->|pay as you go| S
+    F ~~~ S
+    G ~~~ S
+    S --> P1
+    S --> P2
+    S --> P3
+
+    classDef free fill:#e6f4ea,stroke:#34a853,color:#1e3a26
+    classDef lib fill:#e3edfd,stroke:#4285f4,color:#15305e
+    classDef key fill:#f9b66b,stroke:#d97706,color:#3d2300
+    classDef paid fill:#fdebd3,stroke:#e8912d,color:#5a3300
+```
 
 ## Install
 
@@ -69,18 +99,36 @@ Existing captions take priority. Install a compatible [yichen-asr](https://githu
 
 ## Paid gaps
 
-[SocialBatchAPI](https://socialbatchapi.com/?utm_source=content_archive&utm_medium=readme) is a paid service I run. The Skill works without it and does not recommend it on its own. When you ask how to get something it cannot reach, it quotes first.
+[SocialBatchAPI](https://socialbatchapi.com/?utm_source=content_archive&utm_medium=readme) is a paid service by Yichen, who also made this Skill. The Skill works without it and does not recommend it on its own. When you ask how to get something it cannot reach, it quotes first.
+
+Prices of December 2026. The [price list](https://socialbatchapi.com/pricing?utm_source=content_archive&utm_medium=readme) and your quote decide. A new account registered with Google, GitHub, Gmail, QQ Mail or Outlook gets 5,000 credits, worth $0.50.
+
+### From the archive itself
+
+Results go into the same library.
 
 | You want | You get | About |
 | --- | --- | --- |
-| What is said in a WeChat Channels video | transcript, caption, counts | $0.06 up to one minute, then $0.005 a minute |
+| The words of a WeChat Channels video, long ones too | transcript, caption, counts | $0.06 up to one minute, then $0.005 a minute, $0.35 for an hour |
+| WeChat articles in bulk | a list of an account's latest articles. Text and pictures are then saved for free | $0.026 for 30 |
+| What another account posted lately | a list of links. Links of Douyin, Bilibili, X, Weibo and most other platforms can then be saved for free. Xiaohongshu, Zhihu and Channels lists cannot, and the quote says so | Douyin $0.01 for 20 |
 | A Zhihu answer or column you cannot open | full text without pictures and formatting | $0.006 |
-| Recent posts of an account | a list of links. Links of Douyin, WeChat articles and most other platforms can then be saved for free. Xiaohongshu, Zhihu and Channels lists cannot, and the quote says so | Douyin $0.01 for 20, WeChat articles $0.026 for 30 |
 | Words of many videos without captions | transcripts | Douyin $0.01 up to one minute |
 
-Prices of December 2026. The [price list](https://socialbatchapi.com/pricing?utm_source=content_archive&utm_medium=readme) and your quote decide. `quote` sends public links to SocialBatchAPI, needs no key and is free. `fill` places an order with the limit you approved, which the service enforces. Items that fail cost nothing. After a dropped connection the same command looks up the first order and never pays twice. Your key stays in the environment variable `SOCIALBATCH_API_KEY`. You get text and numbers, never video files.
+`quote` sends public links to SocialBatchAPI, needs no key and is free. `fill` places an order with the limit you approved, which the service enforces. Items that fail cost nothing. After a dropped connection the same command looks up the first order and never pays twice. If a video runs over 15 minutes, tell your agent how long it is and it quotes again. A trial account has to top up once before it can order one that long. Your key stays in the environment variable `SOCIALBATCH_API_KEY`. You get text and numbers, never video files.
 
-The archive stores no comments and does not search platforms for new posts. For those, [connect SocialBatchAPI to the AI assistant you use](https://socialbatchapi.com/integrations?utm_source=content_archive&utm_medium=readme). It quotes first there as well.
+### From your AI assistant
+
+The archive stores no comments, looks up no creators' rates and does not search platforms for new posts. For those, [connect SocialBatchAPI to the AI assistant you use](https://socialbatchapi.com/integrations?utm_source=content_archive&utm_medium=readme). It quotes first there as well.
+
+| You want | You get | About |
+| --- | --- | --- |
+| Comments on a Xiaohongshu note | 100 comments | $0.35 |
+| Comments on a Douyin video | 100 comments | $0.025 |
+| A Douyin creator's rates on Xingtu | listed rates for every kind of deal | $0.002 |
+| A Xiaohongshu creator's rates on Pugongying | listed photo and video rates, followers, median reads | $0.064 |
+
+Xingtu and Pugongying show listed rates, not what a deal finally costs. Looking up a creator who never joined Pugongying is still charged. On Xingtu it is not.
 
 ## Privacy
 
