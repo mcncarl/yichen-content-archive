@@ -13,7 +13,7 @@
 本 Skill 包含内容归档和收藏导出。Yichen Research 的 MIT 许可仅适用于其授权的代码。沿用的代码和外部工具各自遵循原许可，详见[来源与许可声明](THIRD_PARTY_NOTICES.md)。
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 460}}}%%
+%%{init: {"flowchart": {"wrappingWidth": 460, "diagramPadding": 80}}}%%
 flowchart TD
     A["<b>整个收藏夹</b><br/>抖音收藏、小红书收藏、X 书签<br/>一次导出，逐条存下"]:::free
     B["<b>单条链接，支持 16 个平台</b><br/>抖音、小红书、X、公众号、微博、B 站<br/>快手、视频号、知乎、TikTok、Instagram、Threads<br/>YouTube、Facebook、LinkedIn、Reddit"]:::free

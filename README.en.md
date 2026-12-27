@@ -13,17 +13,17 @@ What the free way cannot reach, such as the comments on a Xiaohongshu note, the 
 This Skill includes archiving and bookmark export. Yichen Research's MIT license covers its own code. Reused code and external tools retain their respective terms. See [sources and notices](THIRD_PARTY_NOTICES.md).
 
 ```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 460}}}%%
+%%{init: {"flowchart": {"wrappingWidth": 460, "diagramPadding": 100}}}%%
 flowchart TD
     A["<b>All your favourites</b><br/>Douyin, Xiaohongshu and X bookmarks<br/>Export once, every post is saved"]:::free
-    B["<b>Single links from 16 platforms</b><br/>Douyin, Xiaohongshu, X, WeChat articles, Weibo<br/>Bilibili, Kuaishou, WeChat Channels, Zhihu, TikTok, Instagram<br/>Threads, YouTube, Facebook, LinkedIn, Reddit"]:::free
+    B["<b>Single links from 16 platforms</b><br/>Douyin, Xiaohongshu, X, WeChat articles<br/>Weibo, Bilibili, Kuaishou, WeChat Channels<br/>Zhihu, TikTok, Instagram, Threads<br/>YouTube, Facebook, LinkedIn, Reddit"]:::free
     E[("<b>A library on your computer</b><br/>Text, pictures, videos and their transcripts<br/>It stays when the original disappears")]:::lib
     F["<b>Search it any time</b><br/>Titles, text and transcripts"]:::free
     G["<b>Let your AI summarise it</b><br/>Every point comes with its source link"]:::free
-    S["<b>Need more? Connect SocialBatchAPI</b><br/>Ask in your AI assistant, see the price, pay only if you agree<br/>New accounts can claim trial credits"]:::key
-    P1["<b>Read real comments</b><br/>Xiaohongshu and Douyin<br/>What buyers really say"]:::paid
-    P2["<b>Collect in bulk</b><br/>WeChat articles of an account<br/>Transcripts of long Channels videos<br/>What other accounts just posted"]:::paid
-    P3["<b>Compare creators' rates</b><br/>Xiaohongshu and Douyin<br/>Listed rates, audience data"]:::paid
+    S["<b>Need more? Connect SocialBatchAPI</b><br/>Ask in your AI assistant, see the price first<br/>Pay only if you agree<br/>New accounts can claim trial credits"]:::key
+    P1["<b>Read real comments</b><br/>Xiaohongshu, Douyin<br/>What buyers really say"]:::paid
+    P2["<b>Collect in bulk</b><br/>WeChat articles of an account<br/>Long Channels videos as text<br/>Other accounts' latest posts"]:::paid
+    P3["<b>Compare creators' rates</b><br/>Xiaohongshu, Douyin<br/>Listed rates, audience"]:::paid
 
     A -->|save, free| E
     B -->|save, free| E
